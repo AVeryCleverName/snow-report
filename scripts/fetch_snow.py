@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path         # nicer way to work with file paths
 
 import config                    # our own config.py, sitting next to this file
+import nws                       # our own nws.py: National Weather Service forecasts
 
 AWDB_URL = "https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/data"
 
@@ -118,30 +119,43 @@ def smooth(values):
     return out
 
 
-def sum_of_rises(values):
-    """Add up every rise in (smoothed) depth that is at least MIN_RISE_IN.
+def rise_segments(points):
+    """Find every rise in (smoothed) depth that is at least MIN_RISE_IN.
 
     Picture the depth line going up during a storm, then sagging as snow
     settles, then going up again in the next storm. We follow the line and,
-    every time it stops rising, bank the climb from its low point to its
-    peak. Settling and melt (the downhill parts) are ignored, which is why
-    this estimates *snowfall*, not change in depth.
+    every time it stops rising, record the climb from its low point to its
+    peak, and when the peak happened (= when that snowfall ended).
+    Settling and melt (the downhill parts) are ignored, which is why this
+    estimates *snowfall*, not change in depth.
+
+    Returns a list like [{"end": datetime, "inches": 6.0}, ...], oldest first.
     """
-    if len(values) < 2:
-        return 0
-    values = smooth(values)
-    total = 0
+    if len(points) < 2:
+        return []
+    times = [when for (when, value) in points]
+    values = smooth([value for (when, value) in points])
+    segments = []
     low = high = values[0]
-    for v in values[1:]:
-        if v >= high:
-            high = v                       # still climbing (or flat)
-        else:
+    peak_time = times[0]
+    for when, v in zip(times[1:], values[1:]):
+        if v > high:
+            high, peak_time = v, when      # still climbing: new peak
+        elif v < high:
             if high - low >= config.MIN_RISE_IN:
-                total += high - low        # the climb just ended: bank it
+                # The climb just ended: record it.
+                segments.append({"end": peak_time, "inches": high - low})
             low = high = v                 # start watching for the next climb
+            peak_time = when
+        # v == high: flat, keep watching
     if high - low >= config.MIN_RISE_IN:
-        total += high - low                # a climb still in progress at the end
-    return round(total)
+        segments.append({"end": peak_time, "inches": high - low})   # still snowing
+    return segments
+
+
+def sum_of_rises(points):
+    """Total snowfall estimate: add up all the rises."""
+    return round(sum(seg["inches"] for seg in rise_segments(points)))
 
 
 def since(points, hours):
@@ -158,7 +172,7 @@ def new_snow(depth_points, hours):
     window = since(depth_points, hours)
     if len(window) < 2:
         return None
-    return sum_of_rises([value for (when, value) in window])
+    return sum_of_rises(window)
 
 
 def change_over(points, hours):
@@ -207,7 +221,41 @@ def find_glitches(depth_points, swe_points):
     return flags
 
 
-def analyze_station(station, series, swe_median):
+def since_last_snow(depth, temps, now):
+    """What has the air done since the last snowfall of 2"+?
+
+    Finds the most recent qualifying rise in depth, then looks at every
+    hourly SNOTEL temperature reading after it ended.
+    """
+    storms = [seg for seg in rise_segments(depth)
+              if seg["inches"] >= config.QUALITY_SNOWFALL_MIN_IN]
+    if not storms:
+        return None
+    last = storms[-1]                       # [-1] = the last item in a list
+    after = [temp for (when, temp) in temps if when > last["end"]]
+    return {
+        "ended": last["end"].isoformat(),
+        "inches": round(last["inches"]),
+        "days_since": round((now - last["end"]).total_seconds() / 86400, 1),
+        "high_f": round(max(after)) if after else None,
+        "hours_above_32": sum(1 for temp in after if temp > 32),
+    }
+
+
+def classify(hours_above_32, high_f):
+    """Turn warmth into one of three labels, using thresholds from config.py."""
+    if hours_above_32 is None:
+        return None
+    if (hours_above_32 <= config.COLD_MAX_HOURS_ABOVE_32
+            and (high_f is None or high_f <= config.COLD_MAX_HIGH_F)):
+        return "Stayed cold"
+    if (hours_above_32 >= config.MELT_FREEZE_MIN_HOURS_ABOVE_32
+            or (high_f is not None and high_f >= config.MELT_FREEZE_MIN_HIGH_F)):
+        return "Melt-freeze likely"
+    return "Some warming"
+
+
+def analyze_station(station, series, swe_median, now):
     """Turn raw readings into the numbers the web page shows."""
     depth = series.get("SNWD", [])
     swe = series.get("WTEQ", [])
@@ -233,7 +281,8 @@ def analyze_station(station, series, swe_median):
         "new_24h": new_24h,
         "new_48h": new_snow(depth, 48),
         "new_7d": new_snow(depth, 24 * 7),
-        "season_est_in": sum_of_rises([value for (when, value) in depth]),
+        "season_est_in": sum_of_rises(depth),
+        "since_snow": since_last_snow(depth, temp, now),
         "swe_in": swe_now,
         "swe_median_in": median,
         "pct_median": pct,
@@ -275,13 +324,49 @@ def zone_pct_median(stations):
     Summing first (instead of averaging each station's %) stops a station
     with a tiny early-season median, where 0.2" vs 0.1" = 200%, from
     dominating the zone number.
+
+    Returns (percent, [names of stations used]) so the page can say
+    "Snowbird only" when just one station has a 30-year median.
     """
-    pairs = [(s["swe_in"], s["swe_median_in"]) for s in stations
-             if s["swe_in"] is not None and s["swe_median_in"]]
-    total_median = sum(m for (_, m) in pairs)
+    used = [s for s in stations if s["swe_in"] is not None and s["swe_median_in"]]
+    total_median = sum(s["swe_median_in"] for s in used)
     if not total_median:
+        return None, []
+    pct = round(sum(s["swe_in"] for s in used) / total_median * 100)
+    return pct, [s["name"] for s in used]
+
+
+def zone_forecast(zone):
+    """NWS forecast for the zone, or None if NWS is down (it happens).
+
+    try/except means: attempt this, and if anything goes wrong, run the
+    except block instead of crashing. That way an NWS outage still lets the
+    SNOTEL part of the page update.
+    """
+    point = zone["forecast_point"]
+    try:
+        fc = nws.fetch_forecast(point["lat"], point["lon"])
+    except Exception as err:
+        print(f'  ! NWS forecast failed for {zone["name"]}: {err}')
         return None
-    return round(sum(v for (v, _) in pairs) / total_median * 100)
+    days = nws.daily_summary(fc, config.TIMEZONE, config.FORECAST_DAYS, config.DAYTIME_HOURS)
+    outlook = []
+    for hours in config.OUTLOOK_HOURS:
+        w = nws.window(fc, hours, config.TIMEZONE, config.DAYTIME_HOURS,
+                       config.QUALITY_SNOWFALL_MIN_IN)
+        after = w["after_snow"]
+        if w["fresh_snow_ends"] and after["high_f"] is None:
+            w["label"] = "Fresh snow"      # still snowing at the end of the window
+        else:
+            w["label"] = classify(after["hours_above_32"], after["high_f"])
+        w["sunny"] = after["cloud_pct"] is not None and after["cloud_pct"] < config.SUNNY_MAX_CLOUD_PCT
+        outlook.append(w)
+    return {
+        "grid_elev_ft": fc["grid_elev_ft"],
+        "updated": fc["updated"],
+        "days": days,
+        "outlook": outlook,
+    }
 
 
 def sparkline(stations, step_hours=3):
@@ -309,6 +394,15 @@ def sparkline(stations, step_hours=3):
 def build_zone(zone, stations):
     base = next((s for s in stations if s["base"]), stations[0])   # first match
     zone_24h = average(stations, "new_24h")
+    pct, pct_from = zone_pct_median(stations)
+
+    # Snow quality is judged at the base station, the same one the base
+    # depth comes from, so the numbers on the card all describe one place.
+    since = base["since_snow"]
+    quality = None
+    if since:
+        quality = dict(since, station=base["name"],
+                       label=classify(since["hours_above_32"], since["high_f"]))
     return {
         "id": zone["id"],
         "name": zone["name"],
@@ -317,7 +411,10 @@ def build_zone(zone, stations):
         "new_7d": average(stations, "new_7d"),
         "best": {key: best(stations, key) for key in ("new_24h", "new_48h", "new_7d")},
         "base": {"depth_in": base["depth_in"], "station": base["name"], "elev_ft": base["elev_ft"]},
-        "pct_median": zone_pct_median(stations),
+        "pct_median": pct,
+        "pct_from": pct_from,
+        "quality": quality,
+        "forecast": zone_forecast(zone),
         "season_est_in": average(stations, "season_est_in"),
         "density": density(zone_24h, average(stations, "swe_24h")),
         "temp_f": average(stations, "temp_f"),
@@ -339,7 +436,7 @@ def build_report():
     zones = []
     for zone in config.ZONES:
         stations = [
-            analyze_station(s, hourly.get(s["triplet"], {}), medians.get(s["triplet"]))
+            analyze_station(s, hourly.get(s["triplet"], {}), medians.get(s["triplet"]), now)
             for s in zone["stations"]
         ]
         zones.append(build_zone(zone, stations))

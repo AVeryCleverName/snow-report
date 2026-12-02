@@ -76,6 +76,25 @@
   .nums { text-align: right; font-variant-numeric: tabular-nums; }
   .flag { grid-column: 1 / -1; color: var(--warn); font-size: 12px; }
   .stale, .warn { color: var(--warn); }
+
+  /* Snow-quality chips */
+  .chip { display: inline-block; padding: 2px 7px; border-radius: 99px; font-size: 12px; font-weight: 600; line-height: 1.3; }
+  .q-cold  { background: #dbeafe; color: #1e40af; }
+  .q-fresh { background: #e0e7ff; color: #3730a3; }
+  .q-some  { background: #fef3c7; color: #92400e; }
+  .q-melt  { background: #fee2e2; color: #991b1b; }
+  @media (prefers-color-scheme: dark) {
+    .q-cold  { background: #172554; color: #93c5fd; }
+    .q-fresh { background: #1e1b4b; color: #a5b4fc; }
+    .q-some  { background: #422006; color: #fcd34d; }
+    .q-melt  { background: #450a0a; color: #fca5a5; }
+  }
+  h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 16px 0 6px; }
+  .fc { width: 100%; font-size: 13px; background: none; border-radius: 0; }
+  .fc th, .fc td { padding: 5px 2px; }
+  .fc td:first-child, .fc th:first-child { padding-left: 0; width: auto; color: var(--text); }
+  .fc .snowy { font-weight: 700; color: var(--accent); }
+  .para { margin: 0 0 6px; }
 </style>
 </head>
 <body>
@@ -137,6 +156,57 @@ function sparkline(spark) {
       <span>low ${inches(lo)} · high ${inches(hi)}</span><span>now · ${inches(v[v.length - 1])}</span></div>`;
 }
 
+// Snow-quality label → chip. `future` rewords labels for the forecast.
+const Q_CLASS = { "Stayed cold": "q-cold", "Some warming": "q-some", "Melt-freeze likely": "q-melt", "Fresh snow": "q-fresh" };
+const Q_FUTURE = { "Stayed cold": "Stays cold", "Some warming": "Some warming", "Melt-freeze likely": "Melt-freeze likely", "Fresh snow": "Still snowing" };
+const chip = (label, future) => label
+  ? `<span class="chip ${Q_CLASS[label]}">${future ? Q_FUTURE[label] : label}</span>` : "–";
+
+const fmtTime = iso => new Date(iso).toLocaleString([], { weekday: "short", hour: "numeric" });
+const dayName = (date, i) => i === 0 ? "Today"
+  : new Date(date + "T12:00").toLocaleDateString([], { weekday: "short", month: "numeric", day: "numeric" });
+const snowAmt = v => v == null ? "–" : v < 0.5 ? (v > 0 ? "<1\"" : "0") : Math.round(v) + '"';
+
+function forecastSection(z) {
+  const f = z.forecast;
+  if (!f) return `<h3>Forecast</h3><p class="meta">NWS forecast unavailable right now.</p>`;
+  const rows = f.days.map((d, i) => `<tr>
+      <td>${dayName(d.date, i)}</td>
+      <td>${d.high_f}° / ${d.low_f}°</td>
+      <td class="${d.snow_in >= 1 ? "snowy" : ""}">${snowAmt(d.snow_in)}</td>
+      <td>${d.cloud_pct == null ? "–" : d.cloud_pct + "%"}</td></tr>`).join("");
+  const total = f.days.reduce((sum, d) => sum + (d.snow_in || 0), 0);
+  return `<h3>7-day forecast · ${snowAmt(total)} total</h3>
+    <div class="meta">NWS grid ${feet(f.grid_elev_ft)} · ${z.base.station} station ${feet(z.base.elev_ft)}</div>
+    <table class="fc"><tr><th>Day</th><th>High / Low</th><th>Snow</th><th>Daytime clouds</th></tr>${rows}</table>`;
+}
+
+function qualitySection(z) {
+  const q = z.quality;
+  let html = `<h3>Snow quality · ${z.base.station} ${feet(z.base.elev_ft)}</h3>`;
+  html += q
+    ? `<p class="para">${chip(q.label)} Last 2"+ snowfall (${q.inches}") ended ${fmtTime(q.ended)},
+         <b>${q.days_since} days ago</b>.</p>
+       <p class="para meta">Since then: high ${q.high_f == null ? "–" : q.high_f + "°"},
+         ${q.hours_above_32} hours above 32° (SNOTEL hourly temps)</p>`
+    : `<p class="para meta">No 2"+ snowfall since Oct 1.</p>`;
+  if (z.forecast) {
+    html += `<dl>${z.forecast.outlook.map(w => {
+      const a = w.after_snow;
+      const note = w.fresh_snow_ends
+        ? (a.high_f == null ? "still snowing at the end"
+           : `after new snow ends ${fmtTime(w.fresh_snow_ends)}: ${a.hours_above_32} h above 32°, high ${a.high_f}°`)
+        : `${w.hours_above_32} h above 32°`;
+      return `<dt>Next ${w.hours / 24} days</dt>
+        <dd>${chip(w.label, true)}${w.sunny ? ' <span class="meta">☀ sunny: south slopes may crust</span>' : ""}
+          <div class="meta">${snowAmt(w.snow_in)} snow · ${w.hours_above_32} h above 32° total ·
+            ${w.cloud_pct == null ? "–" : w.cloud_pct + "%"} clouds</div>
+          ${w.fresh_snow_ends ? `<div class="meta">${note}</div>` : ""}</dd>`;
+    }).join("")}</dl>`;
+  }
+  return html;
+}
+
 function densityText(d) {
   return d ? `${d.ratio}:1 <span class="meta">(${d.pct}% water)</span>` : "";
 }
@@ -166,8 +236,13 @@ function render() {
   }
   html += `<tr><td>Base</td>${zones.map(z =>
     `<td class="${isLead(z)}">${inches(z.base.depth_in)}<span class="note">${z.base.station}<br>${feet(z.base.elev_ft)}</span></td>`).join("")}</tr>`;
+  // "Snowbird only" when just one of the zone's stations has a 30-year median.
+  const pctNote = z => z.pct_from.length === 1 && z.stations.length > 1
+    ? `<span class="note">${z.pct_from[0]} only</span>` : "";
   html += `<tr><td>% of normal<span class="note">SWE vs median</span></td>${zones.map(z =>
-    `<td class="${isLead(z)}">${pct(z.pct_median)}</td>`).join("")}</tr>`;
+    `<td class="${isLead(z)}">${pct(z.pct_median)}${pctNote(z)}</td>`).join("")}</tr>`;
+  html += `<tr><td>Snow quality<span class="note">since last 2"+</span></td>${zones.map(z =>
+    `<td class="${isLead(z)}">${chip(z.quality && z.quality.label)}</td>`).join("")}</tr>`;
   document.getElementById("compare").innerHTML = html;
 
   // Tap-to-expand details for each zone. <details> is built into HTML:
@@ -182,6 +257,9 @@ function render() {
     <details id="zone-${z.id}">
       <summary>${z.name}${z.flagged ? ' <span class="warn">⚠</span>' : ""}</summary>
       <div class="body">
+        ${qualitySection(z)}
+        ${forecastSection(z)}
+        <h3>Snowpack</h3>
         ${sparkline(z.spark)}
         <dl>
           ${bestRow("New 24h", "new_24h")}

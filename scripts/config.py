@@ -10,6 +10,8 @@
 ZONES = [
     {
         "id": "lcc",
+        # NWS forecast location: the Snowbird station (the zone's base station).
+        "forecast_point": {"lat": 40.5691, "lon": -111.6585},
         "name": "Little Cottonwood",
         "stations": [
             # "triplet" is how NRCS identifies a station: ID:STATE:NETWORK
@@ -20,6 +22,8 @@ ZONES = [
     },
     {
         "id": "bcc",
+        # NWS forecast location: the Brighton station (the zone's base station).
+        "forecast_point": {"lat": 40.5994, "lon": -111.5817},
         "name": "Big Cottonwood",
         "stations": [
             {"triplet": "366:UT:SNTL", "name": "Brighton", "elev_ft": 8790, "base": True},
@@ -28,6 +32,8 @@ ZONES = [
     },
     {
         "id": "pc",
+        # NWS forecast location: the Thaynes Canyon station (the zone's base station).
+        "forecast_point": {"lat": 40.6235, "lon": -111.5332},
         "name": "Park City",
         "stations": [
             {"triplet": "814:UT:SNTL", "name": "Thaynes Canyon", "elev_ft": 9260, "base": True},
@@ -45,3 +51,35 @@ MIN_SWE_FOR_DEPTH_IN = 0.1  # ...but SWE (water content) rose less than this
 SMOOTH_HOURS = 3      # median of this many hourly readings irons out sensor blips
 MIN_RISE_IN = 2       # a depth rise smaller than this is treated as sensor noise
 DENSITY_MIN_NEW_IN = 3  # only show snow density when at least this much fell in 24h
+
+# --- Forecast ----------------------------------------------------------------
+TIMEZONE = "America/Denver"   # for grouping forecast hours into local days
+FORECAST_DAYS = 7
+DAYTIME_HOURS = (9, 16)       # 9am-4pm local: the hours when sun can warm snow
+
+# --- Snow quality tracker ------------------------------------------------------
+# Question: since the last real snowfall, has the snow surface stayed cold and
+# soft, or has it warmed enough to get wet and then refreeze into a crust?
+#
+# "Last snowfall" = the most recent depth rise of at least this much at the
+# zone's base station (same counting rule as new snow).
+QUALITY_SNOWFALL_MIN_IN = 2
+
+# STAYED COLD: the air barely touched freezing. A couple of hours at 33°F is
+# within sensor error and won't wet the snow, so we allow a little slack.
+COLD_MAX_HOURS_ABOVE_32 = 2
+COLD_MAX_HIGH_F = 34
+
+# MELT-FREEZE LIKELY: about half a day above freezing, or any real warmth,
+# melts the surface; the next cold night refreezes it into a crust.
+MELT_FREEZE_MIN_HOURS_ABOVE_32 = 6
+MELT_FREEZE_MIN_HIGH_F = 38
+
+# Anything between those two = SOME WARMING (surface may be damp or slightly
+# crusty, especially on sunny slopes).
+
+# Outlook windows for the forecast (hours above freezing and cloud cover).
+OUTLOOK_HOURS = (72, 120)     # next 3 and 5 days
+# Daytime cloud cover below this = mostly sunny: sun can crust south-facing
+# slopes even when the air stays below freezing.
+SUNNY_MAX_CLOUD_PCT = 30
