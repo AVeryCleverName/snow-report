@@ -145,10 +145,18 @@
   .legend i { display: inline-block; width: 18px; height: 0; vertical-align: middle; margin-right: 5px; border-top: 2px solid var(--text); }
   .legend .lg-dash { border-top-style: dashed; }
   .legend .lg-bar { width: 8px; height: 10px; border: 0; background: var(--accent); }
+  /* Stale-data banner: shown when data.json hasn't been regenerated in 3+ hours */
+  .banner {
+    margin: 12px 0 0; padding: 10px 14px; border-radius: 10px;
+    background: rgba(245, 158, 11, .15); border: 1px solid var(--warn);
+    color: var(--warn); font-weight: 600;
+  }
+  .banner[hidden] { display: none; }
 </style>
 </head>
 <body>
 <main>
+  <div class="banner" id="stale-banner" role="alert" hidden></div>
   <header>
     <h1>Utah Snow</h1>
     <div class="sub" id="updated">Loading…</div>
@@ -519,10 +527,25 @@ document.getElementById("compare").addEventListener("click", e => {
   det.scrollIntoView({ behavior: "smooth", block: "start" });
 });
 
+// Show a banner if data.json is more than STALE_HOURS old, e.g. because the
+// hourly GitHub Action is failing or delayed.
+const STALE_HOURS = 3;
+function checkStale() {
+  const banner = document.getElementById("stale-banner");
+  const hrs = data && data.generated ? (Date.now() - new Date(data.generated)) / 36e5 : 0;
+  banner.hidden = !(hrs > STALE_HOURS);
+  if (hrs > STALE_HOURS) {
+    const age = hrs < 48 ? Math.floor(hrs) + " hours" : Math.floor(hrs / 24) + " days";
+    banner.textContent = `⚠ Data is ${age} old, updates may be delayed`;
+  }
+}
+// Re-check every minute, so a page left open on a phone shows the banner too.
+setInterval(checkStale, 60e3);
+
 // "?t=" + time stops the phone from showing a cached, old copy of the data.
 fetch("data.json?t=" + Date.now())
   .then(r => r.json())
-  .then(d => { data = d; render(); renderWatch(); })
+  .then(d => { data = d; render(); renderWatch(); checkStale(); })
   .catch(() => { document.getElementById("updated").textContent = "Couldn't load data."; });
 </script>
 </body>
