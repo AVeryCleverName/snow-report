@@ -10,6 +10,7 @@ documentation for humans. Python ignores it when running.
 # --- Imports: pulling in code from elsewhere --------------------------------
 # These all come with Python (the "standard library"), so nothing to install.
 import json                      # convert between JSON text and Python dicts/lists
+import math                      # for floor()
 import statistics                # for median()
 import urllib.parse              # build safe URLs (escapes spaces, commas, etc.)
 import urllib.request            # make HTTP requests (download data)
@@ -129,27 +130,36 @@ def rise_segments(points):
     Settling and melt (the downhill parts) are ignored, which is why this
     estimates *snowfall*, not change in depth.
 
-    Returns a list like [{"end": datetime, "inches": 6.0}, ...], oldest first.
+    Returns a list, oldest first, like:
+        [{"start": datetime, "end": datetime, "inches": 6.0,
+          "hourly": [(datetime, 0.5), (datetime, 1.0), ...]}, ...]
+    "hourly" is how much each hour added during the climb (for chart bars).
     """
     if len(points) < 2:
         return []
     times = [when for (when, value) in points]
     values = smooth([value for (when, value) in points])
     segments = []
+
+    def record():
+        if high - low >= config.MIN_RISE_IN:
+            segments.append({"start": low_time, "end": peak_time,
+                             "inches": high - low, "hourly": climb})
+
     low = high = values[0]
-    peak_time = times[0]
+    low_time = peak_time = times[0]
+    climb = []                             # (time, inches added) during this climb
     for when, v in zip(times[1:], values[1:]):
         if v > high:
+            climb.append((when, v - high))
             high, peak_time = v, when      # still climbing: new peak
         elif v < high:
-            if high - low >= config.MIN_RISE_IN:
-                # The climb just ended: record it.
-                segments.append({"end": peak_time, "inches": high - low})
+            record()                       # the climb just ended: keep it if big enough
             low = high = v                 # start watching for the next climb
-            peak_time = when
+            low_time = peak_time = when
+            climb = []
         # v == high: flat, keep watching
-    if high - low >= config.MIN_RISE_IN:
-        segments.append({"end": peak_time, "inches": high - low})   # still snowing
+    record()                               # a climb still in progress (still snowing)
     return segments
 
 
@@ -291,6 +301,8 @@ def analyze_station(station, series, swe_median, now):
         "flags": find_glitches(depth, swe),
         # Keep the raw week of depth for the zone sparkline (removed before saving).
         "_week": since(depth, 24 * 7),
+        "_depth": depth,     # raw series for the temperature chart (removed before saving)
+        "_temp": temp,
     }
 
 
@@ -336,8 +348,8 @@ def zone_pct_median(stations):
     return pct, [s["name"] for s in used]
 
 
-def zone_forecast(zone):
-    """NWS forecast for the zone, or None if NWS is down (it happens).
+def fetch_zone_forecast(zone):
+    """Raw hourly NWS forecast for the zone, or None if NWS is down (it happens).
 
     try/except means: attempt this, and if anything goes wrong, run the
     except block instead of crashing. That way an NWS outage still lets the
@@ -345,9 +357,15 @@ def zone_forecast(zone):
     """
     point = zone["forecast_point"]
     try:
-        fc = nws.fetch_forecast(point["lat"], point["lon"])
+        return nws.fetch_forecast(point["lat"], point["lon"])
     except Exception as err:
         print(f'  ! NWS forecast failed for {zone["name"]}: {err}')
+        return None
+
+
+def summarize_zone_forecast(fc):
+    """Daily rows, outlooks, and horizon check from the raw forecast."""
+    if fc is None:
         return None
     days = nws.daily_summary(fc, config.TIMEZONE, config.FORECAST_DAYS, config.DAYTIME_HOURS)
     return {
@@ -429,8 +447,59 @@ def sparkline(stations, step_hours=3):
     return {"start": full[0].isoformat(), "step_hours": step_hours, "depth_in": points}
 
 
-def build_zone(zone, stations):
+def bin_snow(hourly, now, bin_hours):
+    """Group (time, inches) into fixed bins (e.g. 6 hours) for chart bars.
+
+    Bins are counted in hours from now: -6 means "6 to 0 hours ago",
+    0 means "the next 6 hours". math.floor rounds down, even for negatives
+    (-0.5 -> -1), so every hour lands in exactly one bin.
+    """
+    bins = {}
+    for when, inches in hourly:
+        start = math.floor((when - now).total_seconds() / 3600 / bin_hours) * bin_hours
+        bins[start] = bins.get(start, 0) + inches
+    return [[start, round(total, 1)] for start, total in sorted(bins.items()) if total >= 0.1]
+
+
+def chart_data(base, fc, now):
+    """Data for the zone's temperature chart, in hours relative to now.
+
+    Observed: SNOTEL hourly temps at the base station, starting 6 hours
+    before the last 2"+ snowfall began (so its bars show), but never more
+    than CHART_MAX_DAYS_BACK. Forecast: NWS hourly temps and snowfall for
+    the next CHART_DAYS_AHEAD days.
+    """
+    hours_from_now = lambda t: round((t - now).total_seconds() / 3600, 1)
+    storms = [seg for seg in rise_segments(base["_depth"])
+              if seg["inches"] >= config.QUALITY_SNOWFALL_MIN_IN]
+    earliest = now - timedelta(days=config.CHART_MAX_DAYS_BACK)
+    start = max(earliest, storms[-1]["start"] - timedelta(hours=6)) if storms else earliest
+
+    observed_snow = [(t, inches) for seg in storms for (t, inches) in seg["hourly"] if t >= start]
+    chart = {
+        "now": now.isoformat(),
+        "start_h": hours_from_now(start),
+        "end_h": config.CHART_DAYS_AHEAD * 24,
+        "station": base["name"],
+        "bin_hours": config.CHART_SNOW_BIN_HOURS,
+        "obs_temp": [[hours_from_now(t), round(v, 1)] for t, v in base["_temp"] if t >= start],
+        "obs_snow": bin_snow(observed_snow, now, config.CHART_SNOW_BIN_HOURS),
+        "fc_temp": [],
+        "fc_snow": [],
+    }
+    if fc:
+        end = now + timedelta(days=config.CHART_DAYS_AHEAD)
+        chart["fc_temp"] = [[hours_from_now(t), round(v, 1)]
+                            for t, v in sorted(fc["temp_f"].items()) if now <= t <= end]
+        chart["fc_snow"] = bin_snow([(t, v) for t, v in fc["snow_in"].items() if now <= t < end],
+                                    now, config.CHART_SNOW_BIN_HOURS)
+        chart["grid_elev_ft"] = fc["grid_elev_ft"]
+    return chart
+
+
+def build_zone(zone, stations, now):
     base = next((s for s in stations if s["base"]), stations[0])   # first match
+    fc = fetch_zone_forecast(zone)
     zone_24h = average(stations, "new_24h")
     pct, pct_from = zone_pct_median(stations)
 
@@ -452,7 +521,8 @@ def build_zone(zone, stations):
         "pct_median": pct,
         "pct_from": pct_from,
         "quality": quality,
-        "forecast": zone_forecast(zone),
+        "forecast": summarize_zone_forecast(fc),
+        "chart": chart_data(base, fc, now),
         "season_est_in": average(stations, "season_est_in"),
         "density": density(zone_24h, average(stations, "swe_24h")),
         "temp_f": average(stations, "temp_f"),
@@ -477,9 +547,10 @@ def build_report():
             analyze_station(s, hourly.get(s["triplet"], {}), medians.get(s["triplet"]), now)
             for s in zone["stations"]
         ]
-        zones.append(build_zone(zone, stations))
+        zones.append(build_zone(zone, stations, now))
         for s in stations:
-            del s["_week"]      # internal only; don't put it in data.json
+            for key in ("_week", "_depth", "_temp"):
+                del s[key]      # internal only; don't put it in data.json
 
     return {
         "generated": datetime.now(timezone.utc).isoformat(),

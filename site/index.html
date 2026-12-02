@@ -117,6 +117,27 @@
   .days .d { color: var(--muted); font-size: 11px; }
   .days .s { font-weight: 700; font-size: 15px; }
   .days .s.snowy { color: var(--accent); }
+
+  /* Temperature chart */
+  :root { --warm: rgba(239, 68, 68, .10); --warmtxt: #b91c1c; }
+  @media (prefers-color-scheme: dark) { :root { --warm: rgba(248, 113, 113, .14); --warmtxt: #fca5a5; } }
+  .tchart { width: 100%; height: auto; display: block; overflow: visible; }
+  .tchart .cl { font-size: 11px; fill: var(--muted); }
+  .tchart .warmtxt { fill: var(--warmtxt); }
+  /* Outline labels in the card color so a line passing behind them doesn't hide them. */
+  .tchart .cl { paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; }
+  .tchart .nowtxt { fill: var(--text); font-weight: 600; }
+  .tchart .grid { stroke: var(--line); stroke-width: 1; }
+  .tchart .freeze { stroke: var(--warmtxt); stroke-width: 1; opacity: .7; }
+  .tchart .tline { fill: none; stroke: var(--text); stroke-width: 2; stroke-linejoin: round; }
+  .tchart .dashed { stroke-dasharray: 5 4; }
+  .tchart .nowline { stroke: var(--text); stroke-width: 1; stroke-dasharray: 2 3; }
+  .tchart .bar { fill: var(--accent); }
+  .tchart .fcbar { opacity: .45; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin: 4px 0 10px; }
+  .legend i { display: inline-block; width: 18px; height: 0; vertical-align: middle; margin-right: 5px; border-top: 2px solid var(--text); }
+  .legend .lg-dash { border-top-style: dashed; }
+  .legend .lg-bar { width: 8px; height: 10px; border: 0; background: var(--accent); }
 </style>
 </head>
 <body>
@@ -240,6 +261,90 @@ function qualitySection(z) {
   return html;
 }
 
+// ---- Temperature chart (plain SVG) ----
+// Everything is drawn in a 340×210 coordinate box; the browser scales it to
+// the card width, so on a phone 1 unit ≈ 1 pixel and 11-unit text stays readable.
+function tempChart(z) {
+  const c = z.chart;
+  if (!c || (!c.obs_temp.length && !c.fc_temp.length)) return "";
+  const W = 340, L = 30, R = 8, T = 16, TB = 130;     // temp plot: y from T to TB
+  const SB = 150, SH = 30;                             // snow band: y from SB to SB+SH
+  const x = h => L + (h - c.start_h) / (c.end_h - c.start_h) * (W - L - R);
+
+  const temps = [...c.obs_temp, ...c.fc_temp].map(p => p[1]);
+  const lo = Math.floor((Math.min(...temps, 32) - 3) / 5) * 5;
+  const hi = Math.ceil((Math.max(...temps, 40) + 3) / 5) * 5;   // always room for the shaded band
+  const y = t => TB - (t - lo) / (hi - lo) * (TB - T);
+
+  // A polyline per run of readings; break the line where data has a gap (>2 h).
+  const path = pts => {
+    let d = "", prev = null;
+    for (const [h, t] of pts) {
+      d += (prev === null || h - prev > 2 ? " M" : " L") + x(h).toFixed(1) + "," + y(t).toFixed(1);
+      prev = h;
+    }
+    return d;
+  };
+
+  let s = "";
+  // Shaded "above freezing" band and the 32°F line.
+  s += `<rect x="${L}" y="${T}" width="${W - L - R}" height="${y(32) - T}" fill="var(--warm)"/>`;
+  s += `<text x="${L + 4}" y="${T + 11}" class="cl warmtxt">above freezing (air)</text>`;
+  // Temperature gridlines every 10°.
+  for (let t = Math.ceil(lo / 10) * 10; t <= hi; t += 10) {
+    if (t !== 32) s += `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" class="grid"/>`;
+    s += `<text x="${L - 4}" y="${y(t) + 4}" class="cl" text-anchor="end">${t}°</text>`;
+  }
+  s += `<line x1="${L}" x2="${W - R}" y1="${y(32)}" y2="${y(32)}" class="freeze"/>`;
+  s += `<text x="${W - R}" y="${y(32) - 3}" class="cl warmtxt" text-anchor="end">32°</text>`;
+
+  // Day boundaries (local midnight) with weekday labels centered on each day.
+  const now = new Date(c.now);
+  const hoursTo = d => (d - now) / 36e5;
+  const mid = new Date(now.getTime() + c.start_h * 36e5); mid.setHours(24, 0, 0, 0);
+  for (let d = new Date(mid.getTime() - 864e5); hoursTo(d) < c.end_h; d.setDate(d.getDate() + 1)) {
+    const h0 = hoursTo(d), h1 = h0 + 24;
+    if (h0 > c.start_h) s += `<line x1="${x(h0)}" x2="${x(h0)}" y1="${T}" y2="${SB + SH}" class="grid"/>`;
+    const center = (Math.max(h0, c.start_h) + Math.min(h1, c.end_h)) / 2;
+    // Skip partial days too narrow (under ~20 units, about one "Mon") to fit a label.
+    if (x(Math.min(h1, c.end_h)) - x(Math.max(h0, c.start_h)) >= 20)
+      s += `<text x="${x(center)}" y="${SB + SH + 14}" class="cl" text-anchor="middle">${d.toLocaleDateString([], { weekday: "short" })}</text>`;
+  }
+
+  // Snowfall bars: observed solid, forecast lighter.
+  const bins = [...c.obs_snow.map(b => [...b, "obs"]), ...c.fc_snow.map(b => [...b, "fc"])];
+  const maxSnow = Math.max(1, ...bins.map(b => b[1]));
+  const bw = (W - L - R) / ((c.end_h - c.start_h) / c.bin_hours);
+  s += `<line x1="${L}" x2="${W - R}" y1="${SB + SH}" y2="${SB + SH}" class="grid"/>`;
+  s += `<text x="${L - 4}" y="${SB + 8}" class="cl" text-anchor="end">${Math.round(maxSnow)}"</text>`;
+  s += `<text x="${L - 4}" y="${SB + SH}" class="cl" text-anchor="end">0</text>`;
+  for (const [h, v, kind] of bins) {
+    if (h < c.start_h) continue;
+    const bh = v / maxSnow * SH;
+    s += `<rect x="${(x(h) + 0.5).toFixed(1)}" y="${(SB + SH - bh).toFixed(1)}" width="${Math.max(bw - 1, 1).toFixed(1)}"
+            height="${bh.toFixed(1)}" class="${kind === "obs" ? "bar" : "bar fcbar"}"/>`;
+  }
+
+  // Temperature lines: observed solid, forecast dashed.
+  s += `<path d="${path(c.obs_temp)}" class="tline"/>`;
+  s += `<path d="${path(c.fc_temp)}" class="tline dashed"/>`;
+
+  // "Now" line.
+  s += `<line x1="${x(0)}" x2="${x(0)}" y1="${T - 4}" y2="${SB + SH}" class="nowline"/>`;
+  s += `<text x="${x(0)}" y="${T - 6}" class="cl nowtxt" text-anchor="middle">now</text>`;
+
+  const obsHigh = c.obs_temp.length ? Math.round(Math.max(...c.obs_temp.map(p => p[1]))) : null;
+  const fcHigh = c.fc_temp.length ? Math.round(Math.max(...c.fc_temp.map(p => p[1]))) : null;
+  return `<h3>Temperature · ${c.station}</h3>
+    <svg class="tchart" viewBox="0 0 ${W} ${SB + SH + 20}" role="img"
+      aria-label="Temperature at ${c.station}: observed high ${obsHigh}°, forecast high ${fcHigh}° over the next 5 days">${s}</svg>
+    <div class="legend">
+      <span><i class="lg-solid"></i>observed (SNOTEL)</span>
+      <span><i class="lg-dash"></i>forecast (NWS${c.grid_elev_ft ? " " + feet(c.grid_elev_ft) : ""})</span>
+      <span><i class="lg-bar"></i>snow / ${c.bin_hours} h</span>
+    </div>`;
+}
+
 // ---- Watch list tab ----
 function renderWatch() {
   const list = data.watch || [];
@@ -338,6 +443,7 @@ function render() {
       <summary>${z.name}${z.flagged ? ' <span class="warn">⚠</span>' : ""}</summary>
       <div class="body">
         ${qualitySection(z)}
+        ${tempChart(z)}
         ${forecastSection(z)}
         <h3>Snowpack</h3>
         ${sparkline(z.spark)}

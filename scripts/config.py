@@ -109,3 +109,8 @@ WATCH_LIST = [
 ALERT_HOURS = 72            # look this far ahead...
 ALERT_MIN_IN = 12           # ...and alert when a watch-list resort has this much
 ALERT_REARM_BELOW_IN = 6    # re-arm (allow another alert) once it drops below this
+
+# --- Temperature chart (zone details) -------------------------------------------
+CHART_MAX_DAYS_BACK = 7     # observed temps start at the last 2"+ snowfall, at most this far back
+CHART_DAYS_AHEAD = 5        # forecast temps this far ahead
+CHART_SNOW_BIN_HOURS = 6    # snowfall bars: one bar per 6 hours (hourly bars are too thin on a phone)
