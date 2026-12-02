@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Utah Snow</title>
+<!-- These let it behave like an app when added to your phone's home screen -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Snow">
+<meta name="theme-color" content="#0f172a">
+<style>
+  :root {
+    --bg: #f4f6f9; --card: #ffffff; --text: #0f172a; --muted: #64748b;
+    --line: #e2e8f0; --accent: #2563eb; --accent-soft: #dbeafe; --warn: #b45309;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b1120; --card: #111a2e; --text: #e2e8f0; --muted: #94a3b8;
+      --line: #1e293b; --accent: #60a5fa; --accent-soft: #172554; --warn: #fbbf24;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    padding: env(safe-area-inset-top) 16px 32px;
+  }
+  main { max-width: 640px; margin: 0 auto; }
+  header { padding: 20px 0 8px; }
+  h1 { font-size: 22px; margin: 0; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .hero {
+    background: var(--accent-soft); border-radius: 14px; padding: 14px 16px; margin: 12px 0;
+  }
+  .hero b { font-size: 20px; }
+  .toggle { display: flex; gap: 6px; margin: 8px 0 12px; }
+  .toggle button {
+    flex: 1; padding: 8px; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--card); color: var(--text); font: inherit; font-size: 14px;
+  }
+  .toggle button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  table {
+    width: 100%; border-collapse: collapse; background: var(--card);
+    border-radius: 14px; overflow: hidden; font-variant-numeric: tabular-nums;
+  }
+  th, td { padding: 10px 6px; text-align: center; border-bottom: 1px solid var(--line); }
+  th { font-size: 13px; font-weight: 600; }
+  td:first-child, th:first-child { text-align: left; color: var(--muted); font-size: 13px; padding-left: 12px; }
+  tr:last-child td { border-bottom: 0; }
+  .lead { background: var(--accent-soft); }
+  th.lead { color: var(--accent); }
+  .best { font-weight: 700; }
+  .big td { font-size: 20px; }
+  h2 { font-size: 15px; margin: 24px 0 8px; }
+  .station {
+    background: var(--card); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px;
+    display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; font-size: 14px;
+  }
+  .station .meta { color: var(--muted); font-size: 12px; }
+  .station .nums { text-align: right; font-variant-numeric: tabular-nums; }
+  .flag { grid-column: 1 / -1; color: var(--warn); font-size: 12px; }
+  .stale { color: var(--warn); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Utah Snow</h1>
+    <div class="sub" id="updated">Loading…</div>
+  </header>
+
+  <div class="hero" id="hero"></div>
+
+  <div class="toggle" id="toggle">
+    <button data-key="new_24h" class="on">24 hours</button>
+    <button data-key="new_48h">48 hours</button>
+    <button data-key="new_7d">7 days</button>
+  </div>
+
+  <table id="compare"></table>
+
+  <h2>Stations</h2>
+  <div id="stations"></div>
+</main>
+
+<script>
+// JavaScript runs in the browser. This page is "static": it just fetches the
+// data.json file the Python script wrote and turns it into HTML.
+
+const LABELS = { new_24h: "24 hours", new_48h: "48 hours", new_7d: "7 days" };
+let data = null;
+let leadKey = "new_24h";   // which window decides the leader
+
+const inches = v => v == null ? "–" : Math.round(v) + '"';
+const degrees = v => v == null ? "–" : Math.round(v) + "°";
+
+function ago(iso) {
+  const hrs = (Date.now() - new Date(iso)) / 36e5;
+  return hrs < 1 ? "just now" : hrs < 48 ? Math.round(hrs) + "h ago" : Math.round(hrs / 24) + "d ago";
+}
+
+function render() {
+  const zones = data.zones;
+
+  // Find the leader for the chosen window.
+  const vals = zones.map(z => z[leadKey] ?? -1);
+  const max = Math.max(...vals);
+  const leaders = zones.filter(z => (z[leadKey] ?? -1) === max && max >= 1);
+
+  document.getElementById("hero").innerHTML = leaders.length === 0
+    ? `<b>No new snow</b><div class="sub">in the last ${LABELS[leadKey]}</div>`
+    : `<b>${leaders.map(z => z.name).join(" & ")}</b> ${leaders.length > 1 ? "tie" : "leads"}
+       <div class="sub">${inches(max)} new in the last ${LABELS[leadKey]}</div>`;
+
+  // Comparison table: one column per zone, one row per metric.
+  const rows = [
+    ["New 24h", "new_24h", inches, true],
+    ["New 48h", "new_48h", inches, true],
+    ["New 7 days", "new_7d", inches, true],
+    ["Depth", "depth_in", inches, true],
+    ["Temp", "temp_f", degrees, false],
+  ];
+  const isLead = z => leaders.includes(z) ? "lead" : "";
+  let html = `<tr><th></th>${zones.map(z => `<th class="${isLead(z)}">${z.name}</th>`).join("")}</tr>`;
+  for (const [label, key, fmt, boldMax] of rows) {
+    const rowMax = Math.max(...zones.map(z => z[key] ?? -Infinity));
+    const big = key === leadKey ? "big" : "";
+    html += `<tr class="${big}"><td>${label}</td>${zones.map(z => {
+      const best = boldMax && z[key] === rowMax && rowMax >= 1 ? "best" : "";
+      return `<td class="${isLead(z)} ${best}">${fmt(z[key])}</td>`;
+    }).join("")}</tr>`;
+  }
+  document.getElementById("compare").innerHTML = html;
+
+  // Per-station detail, including any glitch flags.
+  document.getElementById("stations").innerHTML = zones.map(z => `
+    <h2>${z.name}</h2>
+    ${z.stations.map(s => {
+      const stale = s.updated && (Date.now() - new Date(s.updated)) > 6 * 36e5;
+      return `<div class="station">
+        <div>${s.name}<div class="meta">${s.elev_ft.toLocaleString()} ft ·
+          <span class="${stale ? "stale" : ""}">${s.updated ? ago(s.updated) : "no data"}</span></div></div>
+        <div class="nums">${inches(s.new_24h)} / ${inches(s.new_48h)} / ${inches(s.new_7d)}
+          <div class="meta">depth ${inches(s.depth_in)} · ${degrees(s.temp_f)}</div></div>
+        ${s.flags.map(f => `<div class="flag">⚠ ${f}</div>`).join("")}
+      </div>`;
+    }).join("")}
+  `).join("");
+
+  document.getElementById("updated").textContent =
+    "Updated " + ago(data.generated) + " · new snow 24h / 48h / 7d";
+}
+
+document.getElementById("toggle").addEventListener("click", e => {
+  if (!e.target.dataset.key) return;
+  leadKey = e.target.dataset.key;
+  document.querySelectorAll("#toggle button").forEach(b => b.classList.toggle("on", b === e.target));
+  render();
+});
+
+// "?t=" + time stops the phone from showing a cached, old copy of the data.
+fetch("data.json?t=" + Date.now())
+  .then(r => r.json())
+  .then(d => { data = d; render(); })
+  .catch(() => { document.getElementById("updated").textContent = "Couldn't load data."; });
+</script>
+</body>
+</html>

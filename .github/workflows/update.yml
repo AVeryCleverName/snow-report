@@ -1,0 +1,50 @@
+# GitHub Actions workflow: GitHub reads every .yml file in .github/workflows/
+# and runs it when its "on:" triggers fire. YAML uses indentation for nesting,
+# like Python — spaces only, never tabs.
+
+name: Update snow report
+
+on:
+  schedule:
+    # Cron syntax: minute hour day month weekday (in UTC).
+    # "17 * * * *" = minute 17 of every hour. Off the top of the hour because
+    # GitHub's runners are busiest at :00 and scheduled jobs get delayed.
+    - cron: "17 * * * *"
+  workflow_dispatch:   # adds a "Run workflow" button on GitHub for manual runs
+  push:
+    branches: [main]   # also run whenever you push new code
+
+# The job needs permission to publish to GitHub Pages.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# If a run is still going when the next one starts, don't run two at once.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest          # a fresh Linux machine, thrown away afterward
+    steps:
+      - uses: actions/checkout@v4             # copy your repo onto the machine
+      - uses: actions/setup-python@v5         # install Python
+        with:
+          python-version: "3.12"
+      - name: Fetch snow data
+        run: python scripts/fetch_snow.py     # writes site/data.json
+      - uses: actions/upload-pages-artifact@v3  # bundle the site/ folder
+        with:
+          path: site
+
+  deploy:
+    needs: build                    # wait for build to succeed first
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4         # publish the bundle to Pages
