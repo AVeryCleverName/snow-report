@@ -13,7 +13,7 @@ on:
   workflow_dispatch:   # adds a "Run workflow" button on GitHub for manual runs
     inputs:
       test_alert:
-        description: "Send a test push notification"
+        description: "Send a test notification (ntfy + email)"
         type: boolean
         default: false
   push:
@@ -45,9 +45,14 @@ jobs:
         env:
           # Secrets are injected as environment variables and masked in logs.
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
         run: |
           if [ "${{ inputs.test_alert }}" = "true" ]; then
-            python scripts/alerts.py --test
+            # A failed test shows a yellow warning on the run instead of
+            # stopping it, so the page still updates.
+            python scripts/alerts.py --test || echo "::warning::Test notification failed on at least one channel; see the Send alerts log"
           fi
           python scripts/alerts.py
       - name: Save alert state

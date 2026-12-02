@@ -1,9 +1,14 @@
 """
-alerts.py — push a notification (ntfy) when a watch-list resort has a big
+alerts.py — notify (ntfy push + email) when a watch-list resort has a big
 storm in the forecast. Runs in the GitHub Action right after fetch_snow.py.
 
     python3 scripts/alerts.py          # check site/data.json, alert if needed
-    python3 scripts/alerts.py --test   # send a test notification
+    python3 scripts/alerts.py --test   # send a test through every channel
+
+CHANNELS — each is used only if its secrets are set:
+  ntfy:  NTFY_TOPIC
+  email: GMAIL_USER, GMAIL_APP_PASSWORD, ALERT_EMAIL
+         (ALERT_EMAIL can be several addresses separated by commas)
 
 ONCE PER STORM — how state survives between runs:
 Every Action run starts on a brand-new machine, so this script can't
@@ -13,23 +18,27 @@ and the workflow commits it back only if it changed. The file looks like:
 
     {"jackson": {"alerted_at": "2026-12-05T14:17:00+00:00", "snow_in": 14.2}}
 
-A resort listed there is "armed off": it already got its alert. It's
-removed (re-armed) once its 3-day forecast drops below REARM_BELOW_IN,
-meaning the storm has passed or fizzled. Using a lower re-arm number than
-the alert number stops one storm hovering at 11.9" / 12.1" from alerting
-again and again.
+A resort listed there already got its alert. It's removed (re-armed) once
+its 3-day forecast drops below ALERT_REARM_BELOW_IN, meaning the storm has
+passed or fizzled. Using a lower re-arm number than the alert number stops
+one storm hovering at 11.9" / 12.1" from alerting again and again.
 
-SECRET: the ntfy topic acts like a password (anyone who knows it can read
-and send to it), and this repo is public, so it's never in the code. It
-comes from the NTFY_TOPIC environment variable, which the workflow fills
-from a GitHub Secret.
+Delivery is tracked per channel ("channels": ["ntfy", "email"]). If one
+channel fails (say Gmail rejects the password), the next hourly run retries
+just that channel; the ones that worked aren't sent twice.
+
+SECRETS: the ntfy topic and Gmail login come from environment variables
+that the workflow fills from GitHub Secrets. They're never in the code,
+because this repo is public.
 """
 
 import json
 import os
+import smtplib                      # send email (SMTP is the protocol email servers speak)
 import sys
 import urllib.request
 from datetime import datetime, timezone
+from email.message import EmailMessage
 from pathlib import Path
 
 import config
@@ -40,22 +49,82 @@ STATE = ROOT / "state" / "alerts.json"
 PAGE_URL = "https://averyclevername.github.io/snow-report/#watch"
 
 
-def send(title, message, tags="snowflake", priority="default"):
-    """POST a notification to ntfy.sh. ntfy takes the message as the request
-    body and extra options (title, emoji tags, click link) as headers."""
-    topic = os.environ.get("NTFY_TOPIC")
-    if not topic:
-        print(f"(no NTFY_TOPIC set; would send) {title}: {message}")
-        return
-    req = urllib.request.Request(
-        f"https://ntfy.sh/{topic}",
-        data=message.encode("utf-8"),        # the body must be bytes, not text
-        headers={"Title": title, "Tags": tags, "Priority": priority, "Click": PAGE_URL},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=30) as response:
-        print(f"sent ({response.status}): {title}")
+# --- Channels ----------------------------------------------------------------
+# Each returns True (delivered), False (tried and failed), or None (not set up).
 
+def send_ntfy(title, message, tags, priority):
+    """POST to ntfy.sh. ntfy takes the message as the request body and extra
+    options (title, emoji tags, click link) as headers."""
+    topic = os.environ.get("NTFY_TOPIC", "").strip()
+    if not topic:
+        return None
+    try:
+        req = urllib.request.Request(
+            f"https://ntfy.sh/{topic}",
+            data=message.encode("utf-8"),        # the body must be bytes, not text
+            headers={"Title": title, "Tags": tags, "Priority": priority, "Click": PAGE_URL},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=30) as response:
+            print(f"  ntfy: sent ({response.status})")
+        return True
+    except Exception as err:
+        print(f"  ntfy: FAILED: {err}")
+        return False
+
+
+def send_email(subject, body):
+    """Send through Gmail's SMTP server.
+
+    Gmail won't accept your normal password from a script; it needs an "app
+    password" (a separate 16-character password just for this). Port 465
+    with SMTP_SSL means the connection is encrypted from the first byte.
+    """
+    user = os.environ.get("GMAIL_USER", "").strip()
+    password = os.environ.get("GMAIL_APP_PASSWORD", "").replace(" ", "")  # Google shows it with spaces
+    to = os.environ.get("ALERT_EMAIL", "").strip()
+    if not (user and password and to):
+        return None
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = f"Snow Report <{user}>"
+    msg["To"] = to                      # "a@x.com, b@y.com" works for several people
+    msg.set_content(body)
+    try:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as server:
+            server.login(user, password)
+            server.send_message(msg)
+        print(f"  email: sent to {len(to.split(','))} recipient(s)")
+        return True
+    except Exception as err:
+        # Print the error type and message only; never print the password.
+        print(f"  email: FAILED: {type(err).__name__}: {err}")
+        return False
+
+
+def configured_channels():
+    """Names of the channels whose secrets are set, e.g. {"ntfy", "email"}."""
+    channels = set()
+    if os.environ.get("NTFY_TOPIC", "").strip():
+        channels.add("ntfy")
+    if all(os.environ.get(k, "").strip() for k in ("GMAIL_USER", "GMAIL_APP_PASSWORD", "ALERT_EMAIL")):
+        channels.add("email")
+    return channels
+
+
+def notify(title, message, channels, tags="snowflake", priority="default"):
+    """Send through the given channels. Returns the set that delivered."""
+    if not channels:
+        print(f"  (no channels configured; would send) {title}: {message}")
+    delivered = set()
+    if "ntfy" in channels and send_ntfy(title, message, tags, priority):
+        delivered.add("ntfy")
+    if "email" in channels and send_email(f"❄️ {title}", f"{message}\n\nWatch list: {PAGE_URL}\n"):
+        delivered.add("email")
+    return delivered
+
+
+# --- Alert logic ----------------------------------------------------------------
 
 def three_day_total(resort):
     """Forecast snowfall in the next ALERT_HOURS hours, or None if no forecast."""
@@ -64,28 +133,47 @@ def three_day_total(resort):
 
 
 def check(report, state):
-    """Decide what to send. Returns the new state (a dict)."""
+    """Decide what to send. Returns the new state (a dict).
+
+    Delivery is tracked per channel: the state records which channels got
+    this storm's alert, e.g. "channels": ["ntfy"]. If email failed, the
+    next run sends *only* the email, without repeating the ntfy push.
+    """
     now = datetime.now(timezone.utc).isoformat()
+    configured = configured_channels()
     new_state = dict(state)              # copy, so we can compare old vs new later
     for resort in report.get("watch", []):
         rid, total = resort["id"], three_day_total(resort)
         if total is None:
             continue                     # NWS down for this resort: change nothing
-        already = rid in state
-        if total >= config.ALERT_MIN_IN and not already:
+        entry = state.get(rid)
+        # Older entries (before per-channel tracking) count as fully delivered.
+        done = set(entry.get("channels", configured)) if entry else set()
+
+        if total >= config.ALERT_MIN_IN:
+            pending = configured - done          # set difference: configured but not yet sent
+            if not pending and entry:
+                print(f'{resort["name"]}: {total:.1f}" (already alerted)')
+                continue
             f = resort["forecast"]
-            send(
+            print(f'{resort["name"]}: {total:.1f}" — ALERT via {sorted(pending) or "nothing"}')
+            delivered = notify(
                 title=f'{resort["name"]}: {total:.0f}" in the next 3 days',
                 message=(f'NWS forecasts {total:.1f}" at {f["grid_elev_ft"]:,} ft '
-                         f'(mid-mountain). 5-day total {f["snow_total_in"]:.0f}".'),
-                tags="snowflake,mountain", priority="high",
+                         f'(mid-mountain) in the next 3 days. '
+                         f'5-day total: {f["snow_total_in"]:.0f}".'),
+                channels=pending, tags="snowflake,mountain", priority="high",
             )
-            new_state[rid] = {"alerted_at": now, "snow_in": total}
-        elif already and total < config.ALERT_REARM_BELOW_IN:
+            if delivered:
+                new_state[rid] = {"alerted_at": entry["alerted_at"] if entry else now,
+                                  "snow_in": total, "channels": sorted(done | delivered)}
+            if pending - delivered:
+                print(f"  not delivered via {sorted(pending - delivered)}; will retry next run")
+        elif entry and total < config.ALERT_REARM_BELOW_IN:
             print(f'{resort["name"]}: forecast down to {total:.1f}", re-armed')
             del new_state[rid]
         else:
-            status = "already alerted" if already else "below threshold"
+            status = "already alerted" if entry else "below threshold"
             print(f'{resort["name"]}: {total:.1f}" ({status})')
     return new_state
 
@@ -93,9 +181,13 @@ def check(report, state):
 if __name__ == "__main__":
     # sys.argv is the list of words typed after "python3": ["scripts/alerts.py", "--test"]
     if "--test" in sys.argv:
-        send("Snow report test", "If you can read this, alerts are working. ❄️",
-             tags="white_check_mark")
-        sys.exit(0)
+        channels = configured_channels()
+        print(f"Sending test notification via {sorted(channels)}:")
+        delivered = notify("Snow report test",
+                           "If you can read this, alerts are working.",
+                           channels, tags="white_check_mark")
+        # Exit code 1 = some channel failed, so the workflow shows a warning.
+        sys.exit(0 if delivered == channels and channels else 1)
 
     report = json.loads(DATA.read_text())
     state = json.loads(STATE.read_text()) if STATE.exists() else {}
