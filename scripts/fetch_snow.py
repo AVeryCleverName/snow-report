@@ -391,6 +391,9 @@ def build_watch_list():
             "grid_elev_ft": fc["grid_elev_ft"],
             "updated": fc["updated"],
             "snow_total_in": window["snow_in"],
+            # Next 3 days (ALERT_HOURS) snowfall, what alerts.py checks.
+            "alert_window_in": nws.window(fc, config.ALERT_HOURS, r["tz"], config.DAYTIME_HOURS,
+                                          config.QUALITY_SNOWFALL_MIN_IN)["snow_in"],
             "days": nws.daily_summary(fc, r["tz"], config.WATCH_DAYS, config.DAYTIME_HOURS),
             "outlook": window,
             "horizon": nws.snow_horizon(fc),

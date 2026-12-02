@@ -11,12 +11,18 @@ on:
     # GitHub's runners are busiest at :00 and scheduled jobs get delayed.
     - cron: "17 * * * *"
   workflow_dispatch:   # adds a "Run workflow" button on GitHub for manual runs
+    inputs:
+      test_alert:
+        description: "Send a test push notification"
+        type: boolean
+        default: false
   push:
     branches: [main]   # also run whenever you push new code
 
-# The job needs permission to publish to GitHub Pages.
+# Permissions: publish to GitHub Pages, and write to the repo so the job can
+# commit state/alerts.json (the "already alerted" memory between runs).
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -35,6 +41,29 @@ jobs:
           python-version: "3.12"
       - name: Fetch snow data
         run: python scripts/fetch_snow.py     # writes site/data.json
+      - name: Send alerts
+        env:
+          # Secrets are injected as environment variables and masked in logs.
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: |
+          if [ "${{ inputs.test_alert }}" = "true" ]; then
+            python scripts/alerts.py --test
+          fi
+          python scripts/alerts.py
+      - name: Save alert state
+        # Commit state/alerts.json only if alerts.py changed it.
+        # (Pushes made with the Action's built-in token don't trigger
+        # another workflow run, so this can't loop.)
+        run: |
+          git add state/
+          if git diff --cached --quiet; then
+            echo "alert state unchanged"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Update alert state"
+            git pull --rebase && git push
+          fi
       - uses: actions/upload-pages-artifact@v3  # bundle the site/ folder
         with:
           path: site

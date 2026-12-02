@@ -104,3 +104,8 @@ WATCH_LIST = [
      "grid": "TFX/81,41", "tz": "America/Denver",
      "base_ft": 7500, "summit_ft": 11166},
 ]
+
+# --- Alerts (ntfy push notifications) ----------------------------------------
+ALERT_HOURS = 72            # look this far ahead...
+ALERT_MIN_IN = 12           # ...and alert when a watch-list resort has this much
+ALERT_REARM_BELOW_IN = 6    # re-arm (allow another alert) once it drops below this
