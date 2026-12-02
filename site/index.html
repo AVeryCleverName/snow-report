@@ -29,9 +29,7 @@
   header { padding: 20px 0 8px; }
   h1 { font-size: 22px; margin: 0; }
   .sub { color: var(--muted); font-size: 13px; }
-  .hero {
-    background: var(--accent-soft); border-radius: 14px; padding: 14px 16px; margin: 12px 0;
-  }
+  .hero { background: var(--accent-soft); border-radius: 14px; padding: 14px 16px; margin: 12px 0; }
   .hero b { font-size: 20px; }
   .toggle { display: flex; gap: 6px; margin: 8px 0 12px; }
   .toggle button {
@@ -39,27 +37,45 @@
     background: var(--card); color: var(--text); font: inherit; font-size: 14px;
   }
   .toggle button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+  /* Main comparison table */
   table {
     width: 100%; border-collapse: collapse; background: var(--card);
-    border-radius: 14px; overflow: hidden; font-variant-numeric: tabular-nums;
+    border-radius: 14px; overflow: hidden; font-variant-numeric: tabular-nums; table-layout: fixed;
   }
-  th, td { padding: 10px 6px; text-align: center; border-bottom: 1px solid var(--line); }
+  th, td { padding: 10px 4px; text-align: center; border-bottom: 1px solid var(--line); }
   th { font-size: 13px; font-weight: 600; }
-  td:first-child, th:first-child { text-align: left; color: var(--muted); font-size: 13px; padding-left: 12px; }
+  th a { color: inherit; text-decoration: none; }
+  th a::after { content: " ›"; color: var(--muted); }
+  td:first-child, th:first-child { text-align: left; color: var(--muted); font-size: 13px; padding-left: 12px; width: 26%; }
   tr:last-child td { border-bottom: 0; }
   .lead { background: var(--accent-soft); }
   th.lead { color: var(--accent); }
   .best { font-weight: 700; }
   .big td { font-size: 20px; }
+  .note { display: block; font-size: 10px; color: var(--muted); font-weight: 400; line-height: 1.2; margin-top: 2px; }
+
+  /* Tap-to-expand zone details */
   h2 { font-size: 15px; margin: 24px 0 8px; }
-  .station {
-    background: var(--card); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px;
-    display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; font-size: 14px;
+  details { background: var(--card); border-radius: 14px; margin-bottom: 10px; }
+  summary {
+    padding: 12px 14px; font-weight: 600; cursor: pointer; list-style: none;
+    display: flex; justify-content: space-between; align-items: center;
   }
-  .station .meta { color: var(--muted); font-size: 12px; }
-  .station .nums { text-align: right; font-variant-numeric: tabular-nums; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: "›"; color: var(--muted); transition: transform .15s; }
+  details[open] summary::after { transform: rotate(90deg); }
+  .body { padding: 0 14px 14px; font-size: 14px; }
+  .spark { width: 100%; height: 56px; display: block; color: var(--accent); }
+  .sparklabels { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; margin-bottom: 10px; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0 0 12px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  .station { border-top: 1px solid var(--line); padding: 8px 0; display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; }
+  .meta { color: var(--muted); font-size: 12px; }
+  .nums { text-align: right; font-variant-numeric: tabular-nums; }
   .flag { grid-column: 1 / -1; color: var(--warn); font-size: 12px; }
-  .stale { color: var(--warn); }
+  .stale, .warn { color: var(--warn); }
 </style>
 </head>
 <body>
@@ -79,8 +95,8 @@
 
   <table id="compare"></table>
 
-  <h2>Stations</h2>
-  <div id="stations"></div>
+  <h2>Zone details</h2>
+  <div id="details"></div>
 </main>
 
 <script>
@@ -93,69 +109,129 @@ let leadKey = "new_24h";   // which window decides the leader
 
 const inches = v => v == null ? "–" : Math.round(v) + '"';
 const degrees = v => v == null ? "–" : Math.round(v) + "°";
+const pct = v => v == null ? "–" : v + "%";
+const feet = n => n.toLocaleString() + "′";
 
 function ago(iso) {
   const hrs = (Date.now() - new Date(iso)) / 36e5;
   return hrs < 1 ? "just now" : hrs < 48 ? Math.round(hrs) + "h ago" : Math.round(hrs / 24) + "d ago";
 }
 
+// Draw a 7-day depth line as an inline SVG (no chart library needed).
+function sparkline(spark) {
+  if (!spark || spark.depth_in.length < 2) return `<div class="meta">No depth history.</div>`;
+  const v = spark.depth_in;
+  const lo = Math.min(...v), hi = Math.max(...v);
+  const range = Math.max(hi - lo, 2);              // avoid a wild line when it's flat
+  const W = 300, H = 56, pad = 4;
+  const pts = v.map((d, i) =>
+    `${(i / (v.length - 1) * W).toFixed(1)},${(H - pad - (d - lo) / range * (H - 2 * pad)).toFixed(1)}`
+  ).join(" ");
+  return `
+    <svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img"
+         aria-label="Snow depth over 7 days, from ${inches(v[0])} to ${inches(v[v.length - 1])}">
+      <polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="2"
+                vector-effect="non-scaling-stroke" stroke-linejoin="round"/>
+    </svg>
+    <div class="sparklabels"><span>7 days ago · ${inches(v[0])}</span>
+      <span>low ${inches(lo)} · high ${inches(hi)}</span><span>now · ${inches(v[v.length - 1])}</span></div>`;
+}
+
+function densityText(d) {
+  return d ? `${d.ratio}:1 <span class="meta">(${d.pct}% water)</span>` : "";
+}
+
 function render() {
   const zones = data.zones;
 
   // Find the leader for the chosen window.
-  const vals = zones.map(z => z[leadKey] ?? -1);
-  const max = Math.max(...vals);
+  const max = Math.max(...zones.map(z => z[leadKey] ?? -1));
   const leaders = zones.filter(z => (z[leadKey] ?? -1) === max && max >= 1);
 
   document.getElementById("hero").innerHTML = leaders.length === 0
     ? `<b>No new snow</b><div class="sub">in the last ${LABELS[leadKey]}</div>`
     : `<b>${leaders.map(z => z.name).join(" & ")}</b> ${leaders.length > 1 ? "tie" : "leads"}
-       <div class="sub">${inches(max)} new in the last ${LABELS[leadKey]}</div>`;
+       <div class="sub">${inches(max)} new in the last ${LABELS[leadKey]} (zone average)</div>`;
 
-  // Comparison table: one column per zone, one row per metric.
-  const rows = [
-    ["New 24h", "new_24h", inches, true],
-    ["New 48h", "new_48h", inches, true],
-    ["New 7 days", "new_7d", inches, true],
-    ["Depth", "depth_in", inches, true],
-    ["Temp", "temp_f", degrees, false],
-  ];
+  // Main comparison table: new snow, base, % of normal. Nothing else.
   const isLead = z => leaders.includes(z) ? "lead" : "";
-  let html = `<tr><th></th>${zones.map(z => `<th class="${isLead(z)}">${z.name}</th>`).join("")}</tr>`;
-  for (const [label, key, fmt, boldMax] of rows) {
-    const rowMax = Math.max(...zones.map(z => z[key] ?? -Infinity));
-    const big = key === leadKey ? "big" : "";
-    html += `<tr class="${big}"><td>${label}</td>${zones.map(z => {
-      const best = boldMax && z[key] === rowMax && rowMax >= 1 ? "best" : "";
-      return `<td class="${isLead(z)} ${best}">${fmt(z[key])}</td>`;
-    }).join("")}</tr>`;
+  const rowMax = key => Math.max(...zones.map(z => z[key] ?? -Infinity));
+  let html = `<tr><th></th>${zones.map(z =>
+    `<th class="${isLead(z)}"><a href="#zone-${z.id}" data-open="${z.id}">${z.name}${z.flagged ? " ⚠" : ""}</a></th>`).join("")}</tr>`;
+
+  for (const [label, key] of [["New 24h", "new_24h"], ["New 48h", "new_48h"], ["New 7 days", "new_7d"]]) {
+    const m = rowMax(key);
+    html += `<tr class="${key === leadKey ? "big" : ""}"><td>${label}</td>${zones.map(z =>
+      `<td class="${isLead(z)} ${z[key] === m && m >= 1 ? "best" : ""}">${inches(z[key])}</td>`).join("")}</tr>`;
   }
+  html += `<tr><td>Base</td>${zones.map(z =>
+    `<td class="${isLead(z)}">${inches(z.base.depth_in)}<span class="note">${z.base.station}<br>${feet(z.base.elev_ft)}</span></td>`).join("")}</tr>`;
+  html += `<tr><td>% of normal<span class="note">SWE vs median</span></td>${zones.map(z =>
+    `<td class="${isLead(z)}">${pct(z.pct_median)}</td>`).join("")}</tr>`;
   document.getElementById("compare").innerHTML = html;
 
-  // Per-station detail, including any glitch flags.
-  document.getElementById("stations").innerHTML = zones.map(z => `
-    <h2>${z.name}</h2>
-    ${z.stations.map(s => {
-      const stale = s.updated && (Date.now() - new Date(s.updated)) > 6 * 36e5;
-      return `<div class="station">
-        <div>${s.name}<div class="meta">${s.elev_ft.toLocaleString()} ft ·
-          <span class="${stale ? "stale" : ""}">${s.updated ? ago(s.updated) : "no data"}</span></div></div>
-        <div class="nums">${inches(s.new_24h)} / ${inches(s.new_48h)} / ${inches(s.new_7d)}
-          <div class="meta">depth ${inches(s.depth_in)} · ${degrees(s.temp_f)}</div></div>
-        ${s.flags.map(f => `<div class="flag">⚠ ${f}</div>`).join("")}
-      </div>`;
-    }).join("")}
-  `).join("");
+  // Tap-to-expand details for each zone. <details> is built into HTML:
+  // tapping its <summary> opens and closes it, no JavaScript required.
+  document.getElementById("details").innerHTML = zones.map(z => {
+    const bestRow = (label, key) => {
+      const b = z.best[key];
+      const bestTxt = b && b.value >= 1 ? `best ${inches(b.value)} <span class="meta">${b.station}</span>` : "best –";
+      return `<dt>${label}</dt><dd>avg ${inches(z[key])} · ${bestTxt}</dd>`;
+    };
+    return `
+    <details id="zone-${z.id}">
+      <summary>${z.name}${z.flagged ? ' <span class="warn">⚠</span>' : ""}</summary>
+      <div class="body">
+        ${sparkline(z.spark)}
+        <dl>
+          ${bestRow("New 24h", "new_24h")}
+          ${bestRow("New 48h", "new_48h")}
+          ${bestRow("New 7 days", "new_7d")}
+          <dt>Season est.</dt><dd>${inches(z.season_est_in)} <span class="meta">since ${new Date(data.season_start + "T12:00").toLocaleDateString([], { month: "short", day: "numeric" })}</span></dd>
+          ${z.density ? `<dt>Density (24h)</dt><dd>${densityText(z.density)}</dd>` : ""}
+          <dt>Temp</dt><dd>${degrees(z.temp_f)}</dd>
+        </dl>
+        ${z.stations.map(s => {
+          const stale = s.updated && (Date.now() - new Date(s.updated)) > 6 * 36e5;
+          const swe = s.pct_median != null
+            ? `SWE ${s.swe_in}" · ${s.pct_median}% of median`
+            : s.swe_in != null ? `SWE ${s.swe_in}" · no 30-yr median` : "";
+          return `<div class="station">
+            <div>${s.name}${s.base ? ' <span class="meta">(base)</span>' : ""}
+              <div class="meta">${feet(s.elev_ft)} · <span class="${stale ? "stale" : ""}">${s.updated ? ago(s.updated) : "no data"}</span></div>
+              <div class="meta">${swe}</div></div>
+            <div class="nums">${inches(s.new_24h)} / ${inches(s.new_48h)} / ${inches(s.new_7d)}
+              <div class="meta">depth ${inches(s.depth_in)} · ${degrees(s.temp_f)}</div>
+              <div class="meta">season est. ${inches(s.season_est_in)}${s.density ? " · " + s.density.ratio + ":1" : ""}</div></div>
+            ${s.flags.map(f => `<div class="flag">⚠ ${f}</div>`).join("")}
+          </div>`;
+        }).join("")}
+      </div>
+    </details>`;
+  }).join("");
 
   document.getElementById("updated").textContent =
-    "Updated " + ago(data.generated) + " · new snow 24h / 48h / 7d";
+    "Updated " + ago(data.generated) + " · SNOTEL";
 }
 
 document.getElementById("toggle").addEventListener("click", e => {
   if (!e.target.dataset.key) return;
   leadKey = e.target.dataset.key;
   document.querySelectorAll("#toggle button").forEach(b => b.classList.toggle("on", b === e.target));
+  // Remember which zones were open so re-rendering doesn't collapse them.
+  const open = [...document.querySelectorAll("details[open]")].map(d => d.id);
   render();
+  open.forEach(id => document.getElementById(id).open = true);
+});
+
+// Tapping a zone name in the table opens that zone's details and scrolls to it.
+document.getElementById("compare").addEventListener("click", e => {
+  const link = e.target.closest("[data-open]");
+  if (!link) return;
+  e.preventDefault();
+  const det = document.getElementById("zone-" + link.dataset.open);
+  det.open = true;
+  det.scrollIntoView({ behavior: "smooth", block: "start" });
 });
 
 // "?t=" + time stops the phone from showing a cached, old copy of the data.

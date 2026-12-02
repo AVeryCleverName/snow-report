@@ -31,27 +31,34 @@ OUTPUT = ROOT / "site" / "data.json"
 
 # --- Step 1: download ----------------------------------------------------------
 
-def fetch_snotel(triplets, days=8):
+def season_start(now):
+    """Oct 1 of the current snow season (the 'water year' starts Oct 1)."""
+    year = now.year if now.month >= 10 else now.year - 1
+    return datetime(year, 10, 1, tzinfo=MST)
+
+
+def get_json(params):
+    """Call the AWDB API with the given query parameters and return parsed JSON."""
+    url = AWDB_URL + "?" + urllib.parse.urlencode(params)
+    # "with" automatically closes the connection when the block finishes.
+    with urllib.request.urlopen(url, timeout=120) as response:
+        return json.load(response)
+
+
+def fetch_hourly(triplets, since, now):
     """Download hourly depth, SWE, and temperature for a list of stations.
 
     Returns a dict shaped like:
         {"766:UT:SNTL": {"SNWD": [(datetime, value), ...], "WTEQ": [...], ...}}
     """
-    now = datetime.now(MST)
-    params = {
+    raw = get_json({
         "stationTriplets": ",".join(triplets),   # join list into "a,b,c"
         "elements": "SNWD,WTEQ,TOBS",
         "duration": "HOURLY",
         # strftime formats a datetime as text, e.g. "2026-12-02 08:00"
-        "beginDate": (now - timedelta(days=days)).strftime("%Y-%m-%d %H:%M"),
+        "beginDate": since.strftime("%Y-%m-%d %H:%M"),
         "endDate": now.strftime("%Y-%m-%d %H:%M"),
-    }
-    url = AWDB_URL + "?" + urllib.parse.urlencode(params)
-
-    # "with" automatically closes the connection when the block finishes.
-    with urllib.request.urlopen(url, timeout=60) as response:
-        raw = json.load(response)
-
+    })
     result = {}
     for station in raw:                          # loop over each station
         series = {}
@@ -69,66 +76,118 @@ def fetch_snotel(triplets, days=8):
     return result
 
 
+def fetch_swe_medians(triplets, now):
+    """Latest daily SWE and its 1991-2020 median for each station.
+
+    Adding centralTendencyType=MEDIAN makes AWDB include a "median" next to
+    each daily value: the median SWE for that calendar day over 30 years.
+    Returns {"766:UT:SNTL": (swe_today, median_today), ...}
+    """
+    raw = get_json({
+        "stationTriplets": ",".join(triplets),
+        "elements": "WTEQ",
+        "duration": "DAILY",
+        "beginDate": (now - timedelta(days=5)).strftime("%Y-%m-%d"),
+        "endDate": now.strftime("%Y-%m-%d"),
+        "centralTendencyType": "MEDIAN",
+    })
+    result = {}
+    for station in raw:
+        for element in station.get("data", []):
+            # Keep the most recent day that has both a value and a median.
+            for v in element.get("values", []):
+                if v.get("value") is not None and v.get("median") is not None:
+                    result[station["stationTriplet"]] = (v["value"], v["median"])
+    return result
+
+
 # --- Step 2: analyze one station ---------------------------------------------
 
 def smooth(values):
     """Replace each value with the median of itself and its neighbors.
 
     Why: snow-depth sensors wobble ±1" and sometimes spike for a single hour
-    (a bird, a blowing-snow plume). A 3-point median erases one-hour blips
+    (a bird, a blowing-snow plume). A rolling median erases short blips
     without blurring real snowfall, which builds over many hours.
     """
+    half = config.SMOOTH_HOURS // 2     # // is whole-number division: 3 // 2 == 1
     out = []
     for i in range(len(values)):
-        window = values[max(0, i - 1): i + 2]    # slice: the value and neighbors
+        window = values[max(0, i - half): i + half + 1]   # the value and neighbors
         out.append(statistics.median(window))
     return out
 
 
-def new_snow(depth_points, hours):
-    """Estimate new snow over the last `hours` hours from snow-depth readings.
+def sum_of_rises(values):
+    """Add up every rise in (smoothed) depth that is at least MIN_RISE_IN.
 
-    We can't just do (depth now - depth 24h ago): new snow settles and
-    compacts, so a 10" storm can leave depth only 6" higher. Instead we find
-    the biggest *rise* in (smoothed) depth inside the window — the lowest
-    point before the peak, up to the peak.
+    Picture the depth line going up during a storm, then sagging as snow
+    settles, then going up again in the next storm. We follow the line and,
+    every time it stops rising, bank the climb from its low point to its
+    peak. Settling and melt (the downhill parts) are ignored, which is why
+    this estimates *snowfall*, not change in depth.
     """
-    if not depth_points:
-        return None
-    latest = depth_points[-1][0]
-    start = latest - timedelta(hours=hours)
+    if len(values) < 2:
+        return 0
+    values = smooth(values)
+    total = 0
+    low = high = values[0]
+    for v in values[1:]:
+        if v >= high:
+            high = v                       # still climbing (or flat)
+        else:
+            if high - low >= config.MIN_RISE_IN:
+                total += high - low        # the climb just ended: bank it
+            low = high = v                 # start watching for the next climb
+    if high - low >= config.MIN_RISE_IN:
+        total += high - low                # a climb still in progress at the end
+    return round(total)
+
+
+def since(points, hours):
+    """Only the readings from the last `hours` hours (counted from the newest)."""
+    if not points:
+        return []
+    start = points[-1][0] - timedelta(hours=hours)
     # List comprehension: build a list from another list, with a filter.
-    window = [value for (when, value) in depth_points if when >= start]
+    return [(when, value) for (when, value) in points if when >= start]
+
+
+def new_snow(depth_points, hours):
+    """New snow over the last `hours` hours: the sum of rises in that window."""
+    window = since(depth_points, hours)
     if len(window) < 2:
         return None
-
-    smoothed = smooth(window)
-    biggest_rise = 0
-    lowest_so_far = smoothed[0]
-    for value in smoothed:
-        lowest_so_far = min(lowest_so_far, value)
-        biggest_rise = max(biggest_rise, value - lowest_so_far)
-
-    # Rises under 1" are sensor noise, not snow.
-    return round(biggest_rise) if biggest_rise >= 1 else 0
+    return sum_of_rises([value for (when, value) in window])
 
 
 def change_over(points, hours):
     """Simple difference: latest value minus the value `hours` ago."""
-    if not points:
+    window = since(points, hours)
+    return round(window[-1][1] - window[0][1], 2) if window else None
+
+
+def density(new_in, swe_in):
+    """Snow-to-liquid ratio: how many inches of snow per inch of water.
+
+    Only meaningful when enough snow fell; with 1" of snow, a 0.1" SWE sensor
+    wobble would swing the ratio from 10:1 to infinity.
+    """
+    if new_in is None or swe_in is None or new_in < config.DENSITY_MIN_NEW_IN or swe_in <= 0:
         return None
-    latest_time, latest_value = points[-1]
-    start = latest_time - timedelta(hours=hours)
-    earlier = [value for (when, value) in points if when >= start]
-    return round(latest_value - earlier[0], 2) if earlier else None
+    return {
+        "ratio": round(new_in / swe_in),            # e.g. 15 means 15:1
+        "pct": round(swe_in / new_in * 100, 1),     # same thing as % water
+    }
 
 
 def find_glitches(depth_points, swe_points):
-    """Return a list of human-readable warnings about suspicious data."""
+    """Return a list of human-readable warnings about suspicious data this week."""
     flags = []
+    recent = since(depth_points, 24 * 7)
 
     # Check 1: huge one-hour jumps in depth (up OR down).
-    for (t1, d1), (t2, d2) in zip(depth_points, depth_points[1:]):
+    for (t1, d1), (t2, d2) in zip(recent, recent[1:]):
         # zip pairs each reading with the next one: (r0,r1), (r1,r2), ...
         if t2 - t1 <= timedelta(hours=1) and abs(d2 - d1) > config.MAX_HOURLY_JUMP_IN:
             flags.append(
@@ -148,11 +207,18 @@ def find_glitches(depth_points, swe_points):
     return flags
 
 
-def analyze_station(station, series):
+def analyze_station(station, series, swe_median):
     """Turn raw readings into the numbers the web page shows."""
     depth = series.get("SNWD", [])
     swe = series.get("WTEQ", [])
     temp = series.get("TOBS", [])
+
+    new_24h = new_snow(depth, 24)
+    swe_24h = change_over(swe, 24)
+
+    # swe_median is a (today, median) pair, or None if the API had none.
+    swe_now, median = swe_median if swe_median else (None, None)
+    pct = round(swe_now / median * 100) if swe_now is not None and median else None
 
     # Conditional expression: X if condition else Y
     last_depth = depth[-1] if depth else None
@@ -160,49 +226,129 @@ def analyze_station(station, series):
         "name": station["name"],
         "triplet": station["triplet"],
         "elev_ft": station["elev_ft"],
+        "base": station.get("base", False),     # .get returns False if key missing
         "updated": last_depth[0].isoformat() if last_depth else None,
         "depth_in": last_depth[1] if last_depth else None,
         "temp_f": temp[-1][1] if temp else None,
-        "new_24h": new_snow(depth, 24),
+        "new_24h": new_24h,
         "new_48h": new_snow(depth, 48),
         "new_7d": new_snow(depth, 24 * 7),
-        "swe_24h": change_over(swe, 24),
+        "season_est_in": sum_of_rises([value for (when, value) in depth]),
+        "swe_in": swe_now,
+        "swe_median_in": median,
+        "pct_median": pct,
+        "swe_24h": swe_24h,
+        "density": density(new_24h, swe_24h),
         "flags": find_glitches(depth, swe),
+        # Keep the raw week of depth for the zone sparkline (removed before saving).
+        "_week": since(depth, 24 * 7),
     }
 
 
 # --- Step 3: combine stations into zones --------------------------------------
 
+def trusted(stations, key):
+    """Stations with a value for `key`, skipping flagged ones when possible."""
+    good = [s for s in stations if s[key] is not None and not s["flags"]]
+    return good or [s for s in stations if s[key] is not None]
+
+
 def average(stations, key):
     """Average one field across stations, skipping missing and flagged ones."""
-    good = [s[key] for s in stations if s[key] is not None and not s["flags"]]
-    if not good:   # every station flagged? fall back to using them anyway
-        good = [s[key] for s in stations if s[key] is not None]
+    good = [s[key] for s in trusted(stations, key)]
     return round(sum(good) / len(good), 1) if good else None
 
 
+def best(stations, key):
+    """The station with the most of `key`, e.g. the most new snow in 24h."""
+    good = trusted(stations, key)
+    if not good:
+        return None
+    # max() with key=... picks the item whose s[key] is largest.
+    top = max(good, key=lambda s: s[key])
+    return {"value": top[key], "station": top["name"]}
+
+
+def zone_pct_median(stations):
+    """% of median for the zone = total SWE / total median SWE across stations.
+
+    Summing first (instead of averaging each station's %) stops a station
+    with a tiny early-season median, where 0.2" vs 0.1" = 200%, from
+    dominating the zone number.
+    """
+    pairs = [(s["swe_in"], s["swe_median_in"]) for s in stations
+             if s["swe_in"] is not None and s["swe_median_in"]]
+    total_median = sum(m for (_, m) in pairs)
+    if not total_median:
+        return None
+    return round(sum(v for (v, _) in pairs) / total_median * 100)
+
+
+def sparkline(stations, step_hours=3):
+    """Average depth across the zone's stations, one point every 3 hours.
+
+    Stations report at the same hourly timestamps, so we group readings by
+    time, average each group, smooth, and keep every 3rd hour to keep the
+    file small.
+    """
+    by_time = {}                                   # {datetime: [depths]}
+    for s in stations:
+        for when, value in s["_week"]:
+            by_time.setdefault(when, []).append(value)
+    times = sorted(by_time)
+    if not times:
+        return None
+    # Only use hours where every station reported, so the line doesn't jump
+    # when one station drops out.
+    full = [t for t in times if len(by_time[t]) == len(stations)] or times
+    avg = smooth([sum(by_time[t]) / len(by_time[t]) for t in full])
+    points = [round(v, 1) for i, v in enumerate(avg) if i % step_hours == 0]
+    return {"start": full[0].isoformat(), "step_hours": step_hours, "depth_in": points}
+
+
+def build_zone(zone, stations):
+    base = next((s for s in stations if s["base"]), stations[0])   # first match
+    zone_24h = average(stations, "new_24h")
+    return {
+        "id": zone["id"],
+        "name": zone["name"],
+        "new_24h": zone_24h,
+        "new_48h": average(stations, "new_48h"),
+        "new_7d": average(stations, "new_7d"),
+        "best": {key: best(stations, key) for key in ("new_24h", "new_48h", "new_7d")},
+        "base": {"depth_in": base["depth_in"], "station": base["name"], "elev_ft": base["elev_ft"]},
+        "pct_median": zone_pct_median(stations),
+        "season_est_in": average(stations, "season_est_in"),
+        "density": density(zone_24h, average(stations, "swe_24h")),
+        "temp_f": average(stations, "temp_f"),
+        "spark": sparkline(stations),
+        "flagged": any(s["flags"] for s in stations),
+        "stations": stations,
+    }
+
+
 def build_report():
+    now = datetime.now(MST)
+    start = season_start(now)
     # Gather every station triplet from every zone into one list,
     # so we can download them all in a single request.
     triplets = [s["triplet"] for zone in config.ZONES for s in zone["stations"]]
-    raw = fetch_snotel(triplets)
+    hourly = fetch_hourly(triplets, start, now)
+    medians = fetch_swe_medians(triplets, now)
 
     zones = []
     for zone in config.ZONES:
-        stations = [analyze_station(s, raw.get(s["triplet"], {})) for s in zone["stations"]]
-        zones.append({
-            "id": zone["id"],
-            "name": zone["name"],
-            "new_24h": average(stations, "new_24h"),
-            "new_48h": average(stations, "new_48h"),
-            "new_7d": average(stations, "new_7d"),
-            "depth_in": average(stations, "depth_in"),
-            "temp_f": average(stations, "temp_f"),
-            "stations": stations,
-        })
+        stations = [
+            analyze_station(s, hourly.get(s["triplet"], {}), medians.get(s["triplet"]))
+            for s in zone["stations"]
+        ]
+        zones.append(build_zone(zone, stations))
+        for s in stations:
+            del s["_week"]      # internal only; don't put it in data.json
 
     return {
         "generated": datetime.now(timezone.utc).isoformat(),
+        "season_start": start.date().isoformat(),
         "zones": zones,
     }
 
@@ -213,7 +359,8 @@ if __name__ == "__main__":
     report = build_report()
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT.write_text(json.dumps(report, indent=2))
-    print(f"Wrote {OUTPUT}")
+    print(f"Wrote {OUTPUT} ({OUTPUT.stat().st_size // 1024} KB)")
     for z in report["zones"]:
-        print(f'  {z["name"]:<18} 24h {z["new_24h"]}"  48h {z["new_48h"]}"  '
-              f'7d {z["new_7d"]}"  depth {z["depth_in"]}"  {z["temp_f"]}°F')
+        print(f'  {z["name"]:<18} 24h {z["new_24h"]}"  7d {z["new_7d"]}"  '
+              f'base {z["base"]["depth_in"]}" ({z["base"]["station"]})  '
+              f'{z["pct_median"]}% of median  season est. {z["season_est_in"]}"')
