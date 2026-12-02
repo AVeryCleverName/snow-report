@@ -95,6 +95,28 @@
   .fc td:first-child, .fc th:first-child { padding-left: 0; width: auto; color: var(--text); }
   .fc .snowy { font-weight: 700; color: var(--accent); }
   .para { margin: 0 0 6px; }
+
+  /* Tabs */
+  .tabs { display: flex; gap: 4px; background: var(--line); padding: 3px; border-radius: 11px; margin: 10px 0 4px; }
+  .tabs a {
+    flex: 1; text-align: center; padding: 7px; border-radius: 9px; font-size: 14px; font-weight: 600;
+    color: var(--muted); text-decoration: none;
+  }
+  .tabs a.on { background: var(--card); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  [hidden] { display: none !important; }
+
+  /* Watch list cards */
+  .resort { background: var(--card); border-radius: 14px; padding: 14px; margin-bottom: 10px; }
+  .resort.top { outline: 2px solid var(--accent); }
+  .rhead { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .rname { font-weight: 700; font-size: 17px; }
+  .total { text-align: right; font-size: 28px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  .total .meta { font-size: 11px; font-weight: 400; display: block; margin-top: 3px; }
+  .days { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin: 12px 0 10px; text-align: center; }
+  .days div { background: var(--bg); border-radius: 8px; padding: 6px 2px; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .days .d { color: var(--muted); font-size: 11px; }
+  .days .s { font-weight: 700; font-size: 15px; }
+  .days .s.snowy { color: var(--accent); }
 </style>
 </head>
 <body>
@@ -102,8 +124,18 @@
   <header>
     <h1>Utah Snow</h1>
     <div class="sub" id="updated">Loading…</div>
+    <nav class="tabs">
+      <a href="#utah" data-tab="utah" class="on">Utah</a>
+      <a href="#watch" data-tab="watch">Watch list</a>
+    </nav>
   </header>
 
+  <section id="tab-watch" hidden>
+    <div class="hero" id="watch-hero"></div>
+    <div id="watch"></div>
+  </section>
+
+  <section id="tab-utah">
   <div class="hero" id="hero"></div>
 
   <div class="toggle" id="toggle">
@@ -116,6 +148,7 @@
 
   <h2>Zone details</h2>
   <div id="details"></div>
+  </section>
 </main>
 
 <script>
@@ -206,6 +239,53 @@ function qualitySection(z) {
   }
   return html;
 }
+
+// ---- Watch list tab ----
+function renderWatch() {
+  const list = data.watch || [];
+  const top = list[0] && list[0].forecast;   // Python already sorted: most snow first
+  document.getElementById("watch-hero").innerHTML = top && top.snow_total_in >= 1
+    ? `<b>${list[0].name}</b> leads<div class="sub">${snowAmt(top.snow_total_in)} forecast in the next 5 days</div>`
+    : `<b>Quiet out there</b><div class="sub">No watch-list resort has 1"+ forecast in the next 5 days</div>`;
+
+  document.getElementById("watch").innerHTML = list.map((r, i) => {
+    const f = r.forecast;
+    if (!f) return `<div class="resort"><div class="rname">${r.name}</div>
+      <p class="meta">NWS forecast unavailable right now.</p></div>`;
+    const o = f.outlook, a = o.after_snow;
+    const days = f.days.map((d, j) => `<div>
+        <span class="d">${j === 0 ? "Today" : new Date(d.date + "T12:00").toLocaleDateString([], { weekday: "short" })}</span><br>
+        <span class="s ${d.snow_in >= 1 ? "snowy" : ""}">${snowAmt(d.snow_in)}</span><br>
+        <span class="meta">${d.high_f}°</span></div>`).join("");
+    const note = o.fresh_snow_ends
+      ? (a.high_f == null ? "Still snowing at the end of the 5 days"
+         : `After new snow ends ${fmtTime(o.fresh_snow_ends)}: ${a.hours_above_32} h above 32°, high ${a.high_f}°`)
+      : `${o.hours_above_32} h above 32° · high ${Math.max(...f.days.map(d => d.high_f))}°`;
+    const h = f.horizon;
+    return `<div class="resort ${i === 0 && f.snow_total_in >= 1 ? "top" : ""}">
+      <div class="rhead">
+        <div><div class="rname">${r.name}</div><div class="meta">${r.region}</div></div>
+        <div class="total">${snowAmt(f.snow_total_in)}<span class="meta">next 5 days</span></div>
+      </div>
+      <div class="days">${days}</div>
+      <p class="para">${chip(o.label, true)}${o.sunny ? ' <span class="meta">☀ sunny: south slopes may crust</span>' : ""}</p>
+      <p class="para meta">${note} · ${o.cloud_pct == null ? "–" : o.cloud_pct + "%"} daytime clouds</p>
+      <p class="para meta">NWS grid ${feet(f.grid_elev_ft)} · mid-mountain (base ${feet(r.base_ft)} → summit ${feet(r.summit_ft)})</p>
+      ${h.suspect_hours > 0 ? `<p class="para warn" style="font-size:12px">⚠ NWS snowfall may be incomplete past day 3
+         (${h.suspect_hours} cold, wet hours forecast with 0 snow)</p>` : ""}
+    </div>`;
+  }).join("");
+}
+
+// ---- Tabs: the tab lives in the URL (#watch), so links open the right tab ----
+function showTab() {
+  const tab = location.hash === "#watch" ? "watch" : "utah";
+  document.getElementById("tab-utah").hidden = tab !== "utah";
+  document.getElementById("tab-watch").hidden = tab !== "watch";
+  document.querySelectorAll(".tabs a").forEach(a => a.classList.toggle("on", a.dataset.tab === tab));
+}
+window.addEventListener("hashchange", showTab);
+showTab();
 
 function densityText(d) {
   return d ? `${d.ratio}:1 <span class="meta">(${d.pct}% water)</span>` : "";
@@ -315,7 +395,7 @@ document.getElementById("compare").addEventListener("click", e => {
 // "?t=" + time stops the phone from showing a cached, old copy of the data.
 fetch("data.json?t=" + Date.now())
   .then(r => r.json())
-  .then(d => { data = d; render(); })
+  .then(d => { data = d; render(); renderWatch(); })
   .catch(() => { document.getElementById("updated").textContent = "Couldn't load data."; });
 </script>
 </body>

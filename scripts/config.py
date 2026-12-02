@@ -83,3 +83,24 @@ OUTLOOK_HOURS = (72, 120)     # next 3 and 5 days
 # Daytime cloud cover below this = mostly sunny: sun can crust south-facing
 # slopes even when the air stays below freezing.
 SUNNY_MAX_CLOUD_PCT = 30
+
+# --- Watch list (separate tab) ------------------------------------------------
+# Each resort is pinned to one NWS grid cell (office/x,y) chosen near
+# mid-mountain. Grid cells are ~2.5 km wide, so the cell's average
+# elevation is what the forecast represents; base and summit can differ a
+# lot (Mammoth spans 3,000 ft). Cells were picked by probing the API.
+WATCH_DAYS = 5
+WATCH_LIST = [
+    {"id": "palisades", "name": "Palisades Tahoe", "region": "Tahoe, CA",
+     "grid": "REV/27,94", "tz": "America/Los_Angeles",
+     "base_ft": 6200, "summit_ft": 9050},        # cell covers KT-22 / High Camp
+    {"id": "mammoth", "name": "Mammoth", "region": "Eastern Sierra, CA",
+     "grid": "REV/57,17", "tz": "America/Los_Angeles",
+     "base_ft": 7953, "summit_ft": 11053},
+    {"id": "jackson", "name": "Jackson Hole", "region": "Wyoming",
+     "grid": "RIW/39,144", "tz": "America/Denver",
+     "base_ft": 6311, "summit_ft": 10450},       # next cell up is 9,669 ft (near summit)
+    {"id": "bigsky", "name": "Big Sky", "region": "Montana",
+     "grid": "TFX/81,41", "tz": "America/Denver",
+     "base_ft": 7500, "summit_ft": 11166},
+]

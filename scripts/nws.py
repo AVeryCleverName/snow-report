@@ -72,9 +72,23 @@ def c_to_f(c):
 
 
 def fetch_forecast(lat, lon):
-    """Return the forecast grid for a lat/lon as hourly series in °F, inches, %."""
+    """Forecast for a lat/lon: look up its grid cell, then fetch that cell."""
     point = get(f"https://api.weather.gov/points/{lat},{lon}")["properties"]
-    grid = get(point["forecastGridData"])["properties"]
+    return fetch_grid_url(point["forecastGridData"])
+
+
+def fetch_grid(grid):
+    """Forecast for an exact grid cell, written like "REV/27,94" (office/x,y).
+
+    Use this when you've picked a specific cell, e.g. mid-mountain, and don't
+    want a lat/lon near an office boundary to land in a different one.
+    """
+    return fetch_grid_url(f"https://api.weather.gov/gridpoints/{grid}")
+
+
+def fetch_grid_url(url):
+    """Return a forecast grid cell as hourly series in °F, inches, %."""
+    grid = get(url)["properties"]
     temps_c = to_hourly(grid["temperature"]["values"])
     return {
         "grid_elev_ft": round(grid["elevation"]["value"] * M_TO_FT),
@@ -83,7 +97,33 @@ def fetch_forecast(lat, lon):
         "temp_f": {t: c_to_f(c) for t, c in temps_c.items()},
         "snow_in": {t: mm * MM_TO_IN for t, mm in
                     to_hourly(grid["snowfallAmount"]["values"], spread=True).items()},
+        # Liquid precipitation (QPF), used to sanity-check the snowfall grid.
+        "qpf_in": {t: mm * MM_TO_IN for t, mm in
+                   to_hourly(grid["quantitativePrecipitation"]["values"], spread=True).items()},
         "sky_pct": to_hourly(grid["skyCover"]["values"]),
+    }
+
+
+def snow_horizon(fc):
+    """How far out does the snowfall forecast really go?
+
+    The snowfall grid always *extends* ~7 days, but NWS's official national
+    snowfall product only covers 3 days, so later hours might be filler
+    zeros. Test: count hours past day 3 where NWS forecasts precipitation
+    while it's well below freezing, yet snowfall says 0. That can only
+    happen if snowfall isn't really being forecast that far out.
+    """
+    now = datetime.now(timezone.utc)
+    day3 = now + timedelta(hours=72)
+    days_out = lambda t: round((t - now).total_seconds() / 86400, 1)
+    snowy = [t for t, v in fc["snow_in"].items() if v > 0 and t >= now]
+    suspect = [t for t, q in fc["qpf_in"].items()
+               if t > day3 and q > 0.002 and fc["temp_f"].get(t, 99) < 28
+               and fc["snow_in"].get(t, 0) == 0]
+    return {
+        "grid_days": days_out(max(fc["snow_in"])) if fc["snow_in"] else None,
+        "last_snow_days": days_out(max(snowy)) if snowy else None,
+        "suspect_hours": len(suspect),
     }
 
 

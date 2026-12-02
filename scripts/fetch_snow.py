@@ -350,23 +350,58 @@ def zone_forecast(zone):
         print(f'  ! NWS forecast failed for {zone["name"]}: {err}')
         return None
     days = nws.daily_summary(fc, config.TIMEZONE, config.FORECAST_DAYS, config.DAYTIME_HOURS)
-    outlook = []
-    for hours in config.OUTLOOK_HOURS:
-        w = nws.window(fc, hours, config.TIMEZONE, config.DAYTIME_HOURS,
-                       config.QUALITY_SNOWFALL_MIN_IN)
-        after = w["after_snow"]
-        if w["fresh_snow_ends"] and after["high_f"] is None:
-            w["label"] = "Fresh snow"      # still snowing at the end of the window
-        else:
-            w["label"] = classify(after["hours_above_32"], after["high_f"])
-        w["sunny"] = after["cloud_pct"] is not None and after["cloud_pct"] < config.SUNNY_MAX_CLOUD_PCT
-        outlook.append(w)
     return {
         "grid_elev_ft": fc["grid_elev_ft"],
         "updated": fc["updated"],
         "days": days,
-        "outlook": outlook,
+        "outlook": [outlook(fc, hours, config.TIMEZONE) for hours in config.OUTLOOK_HOURS],
+        "horizon": nws.snow_horizon(fc),
     }
+
+
+def outlook(fc, hours, tz):
+    """Forecast snow-quality outlook for the next `hours` hours.
+
+    Shared by the Utah zones and the watch list so both use the same rules.
+    """
+    w = nws.window(fc, hours, tz, config.DAYTIME_HOURS, config.QUALITY_SNOWFALL_MIN_IN)
+    after = w["after_snow"]
+    if w["fresh_snow_ends"] and after["high_f"] is None:
+        w["label"] = "Fresh snow"      # still snowing at the end of the window
+    else:
+        w["label"] = classify(after["hours_above_32"], after["high_f"])
+    w["sunny"] = after["cloud_pct"] is not None and after["cloud_pct"] < config.SUNNY_MAX_CLOUD_PCT
+    return w
+
+
+def build_watch_list():
+    """Forecast summary for each watch-list resort, most forecast snow first."""
+    resorts = []
+    for r in config.WATCH_LIST:
+        entry = {key: r[key] for key in ("id", "name", "region", "grid", "base_ft", "summit_ft")}
+        try:
+            fc = nws.fetch_grid(r["grid"])
+        except Exception as err:
+            print(f'  ! NWS forecast failed for {r["name"]}: {err}')
+            entry["forecast"] = None
+            resorts.append(entry)
+            continue                       # skip to the next resort
+        window = outlook(fc, config.WATCH_DAYS * 24, r["tz"])
+        entry["forecast"] = {
+            "grid_elev_ft": fc["grid_elev_ft"],
+            "updated": fc["updated"],
+            "snow_total_in": window["snow_in"],
+            "days": nws.daily_summary(fc, r["tz"], config.WATCH_DAYS, config.DAYTIME_HOURS),
+            "outlook": window,
+            "horizon": nws.snow_horizon(fc),
+        }
+        resorts.append(entry)
+
+    # Sort: most forecast snow on top. Resorts with no forecast go last (-1).
+    # sort(key=...) sorts by whatever the key function returns for each item.
+    resorts.sort(key=lambda e: e["forecast"]["snow_total_in"] if e["forecast"] else -1,
+                 reverse=True)
+    return resorts
 
 
 def sparkline(stations, step_hours=3):
@@ -447,6 +482,7 @@ def build_report():
         "generated": datetime.now(timezone.utc).isoformat(),
         "season_start": start.date().isoformat(),
         "zones": zones,
+        "watch": build_watch_list(),
     }
 
 
