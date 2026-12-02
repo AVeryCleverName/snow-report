@@ -56,17 +56,24 @@ jobs:
           fi
           python scripts/alerts.py
       - name: Save alert state
-        # Commit state/alerts.json only if alerts.py changed it.
+        # Commit state/ only if something in it changed.
         # (Pushes made with the Action's built-in token don't trigger
         # another workflow run, so this can't loop.)
+        #
+        # Keepalive: GitHub disables scheduled workflows in public repos after
+        # 60 days with no repository activity, and alerts.json can go months
+        # without changing (e.g. all summer). Writing the current month here
+        # means the file changes once a month, so the first run of each month
+        # makes one small commit, which keeps the schedule alive.
         run: |
+          date -u +%Y-%m > state/keepalive.txt
           git add state/
           if git diff --cached --quiet; then
             echo "alert state unchanged"
           else
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -m "Update alert state"
+            git commit -m "Update state (alerts or monthly keepalive)"
             git pull --rebase && git push
           fi
       - uses: actions/upload-pages-artifact@v3  # bundle the site/ folder
