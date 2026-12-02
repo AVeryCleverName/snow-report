@@ -19,6 +19,7 @@ from pathlib import Path         # nicer way to work with file paths
 
 import config                    # our own config.py, sitting next to this file
 import nws                       # our own nws.py: National Weather Service forecasts
+import openmeteo                 # our own openmeteo.py: long-range model snowfall
 
 AWDB_URL = "https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/data"
 
@@ -392,6 +393,25 @@ def outlook(fc, hours, tz):
     return w
 
 
+def long_range(resort, elev_ft):
+    """Open-Meteo model snowfall for days 4-7 (today = day 1), or None.
+
+    Display only. It's a separate try/except so a failure here never
+    hides the NWS forecast, which matters more.
+    """
+    first, last = config.LONG_RANGE_DAYS
+    try:
+        days = openmeteo.daily_snowfall(resort["lat"], resort["lon"], resort["tz"],
+                                        elev_ft=elev_ft, days=last)
+    except Exception as err:
+        print(f'  ! Open-Meteo failed for {resort["name"]}: {err}')
+        return None
+    days = days[first - 1:last]          # list slice: day 4 is index 3
+    known = [d["snow_in"] for d in days if d["snow_in"] is not None]
+    return {"days": days, "total_in": round(sum(known), 1) if known else None,
+            "source": "Open-Meteo", "elev_ft": elev_ft}
+
+
 def build_watch_list():
     """Forecast summary for each watch-list resort, most forecast snow first."""
     resorts = []
@@ -416,6 +436,7 @@ def build_watch_list():
             "outlook": window,
             "horizon": nws.snow_horizon(fc),
         }
+        entry["long_range"] = long_range(r, fc["grid_elev_ft"])
         resorts.append(entry)
 
     # Sort: most forecast snow on top. Resorts with no forecast go last (-1).

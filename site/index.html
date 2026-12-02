@@ -118,6 +118,13 @@
   .days .s { font-weight: 700; font-size: 15px; }
   .days .s.snowy { color: var(--accent); }
 
+  .longrange { border: 1px dashed var(--line); border-radius: 10px; padding: 8px 10px; margin-top: 10px; color: var(--muted); }
+  .lrhead { display: flex; justify-content: space-between; font-size: 12px; }
+  .lrhead b { color: var(--text); font-weight: 600; }
+  .days.lrdays { grid-template-columns: repeat(4, 1fr); margin: 6px 0 4px; }
+  .lrdays div { background: none; padding: 2px; }
+  .lrdays .s { font-weight: 500; font-size: 13px; color: var(--muted); }
+
   /* Temperature chart */
   :root { --warm: rgba(239, 68, 68, .10); --warmtxt: #b91c1c; }
   @media (prefers-color-scheme: dark) { :root { --warm: rgba(248, 113, 113, .14); --warmtxt: #fca5a5; } }
@@ -376,10 +383,24 @@ function renderWatch() {
       <p class="para">${chip(o.label, true)}${o.sunny ? ' <span class="meta">☀ sunny: south slopes may crust</span>' : ""}</p>
       <p class="para meta">${note} · ${o.cloud_pct == null ? "–" : o.cloud_pct + "%"} daytime clouds</p>
       <p class="para meta">NWS grid ${feet(f.grid_elev_ft)} · mid-mountain (base ${feet(r.base_ft)} → summit ${feet(r.summit_ft)})</p>
+      ${longRange(r.long_range)}
       ${h.suspect_hours > 0 ? `<p class="para warn" style="font-size:12px">⚠ NWS snowfall may be incomplete past day 3
          (${h.suspect_hours} cold, wet hours forecast with 0 snow)</p>` : ""}
     </div>`;
   }).join("");
+}
+
+// Long-range model row: visibly different (dashed, muted) from the NWS numbers.
+function longRange(lr) {
+  if (!lr) return "";
+  const cells = lr.days.map(d => `<div>
+      <span class="d">${new Date(d.date + "T12:00").toLocaleDateString([], { weekday: "short" })}</span><br>
+      <span class="s">${snowAmt(d.snow_in)}</span></div>`).join("");
+  return `<div class="longrange">
+      <div class="lrhead"><span>Days 4–7 · long-range model, low confidence</span><b>${snowAmt(lr.total_in)}</b></div>
+      <div class="days lrdays">${cells}</div>
+      <div class="meta">${lr.source} at ${feet(lr.elev_ft)} · not used for alerts</div>
+    </div>`;
 }
 
 // ---- Tabs: the tab lives in the URL (#watch), so links open the right tab ----

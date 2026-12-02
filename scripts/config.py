@@ -89,19 +89,20 @@ SUNNY_MAX_CLOUD_PCT = 30
 # mid-mountain. Grid cells are ~2.5 km wide, so the cell's average
 # elevation is what the forecast represents; base and summit can differ a
 # lot (Mammoth spans 3,000 ft). Cells were picked by probing the API.
+# lat/lon (inside that cell) is used for the Open-Meteo long-range model.
 WATCH_DAYS = 5
 WATCH_LIST = [
     {"id": "palisades", "name": "Palisades Tahoe", "region": "Tahoe, CA",
-     "grid": "REV/27,94", "tz": "America/Los_Angeles",
+     "grid": "REV/27,94", "lat": 39.192, "lon": -120.25, "tz": "America/Los_Angeles",
      "base_ft": 6200, "summit_ft": 9050},        # cell covers KT-22 / High Camp
     {"id": "mammoth", "name": "Mammoth", "region": "Eastern Sierra, CA",
-     "grid": "REV/57,17", "tz": "America/Los_Angeles",
+     "grid": "REV/57,17", "lat": 37.633, "lon": -119.033, "tz": "America/Los_Angeles",
      "base_ft": 7953, "summit_ft": 11053},
     {"id": "jackson", "name": "Jackson Hole", "region": "Wyoming",
-     "grid": "RIW/39,144", "tz": "America/Denver",
+     "grid": "RIW/39,144", "lat": 43.59, "lon": -110.855, "tz": "America/Denver",
      "base_ft": 6311, "summit_ft": 10450},       # next cell up is 9,669 ft (near summit)
     {"id": "bigsky", "name": "Big Sky", "region": "Montana",
-     "grid": "TFX/81,41", "tz": "America/Denver",
+     "grid": "TFX/81,41", "lat": 45.28, "lon": -111.435, "tz": "America/Denver",
      "base_ft": 7500, "summit_ft": 11166},
 ]
 
@@ -114,3 +115,7 @@ ALERT_REARM_BELOW_IN = 6    # re-arm (allow another alert) once it drops below t
 CHART_MAX_DAYS_BACK = 7     # observed temps start at the last 2"+ snowfall, at most this far back
 CHART_DAYS_AHEAD = 5        # forecast temps this far ahead
 CHART_SNOW_BIN_HOURS = 6    # snowfall bars: one bar per 6 hours (hourly bars are too thin on a phone)
+
+# Long-range model snowfall on watch-list cards (Open-Meteo). Display only:
+# never sorted on, never alerted on. Days are counted with today = day 1.
+LONG_RANGE_DAYS = (4, 7)
