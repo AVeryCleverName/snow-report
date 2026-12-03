@@ -31,12 +31,6 @@
   .sub { color: var(--muted); font-size: 13px; }
   .hero { background: var(--accent-soft); border-radius: 14px; padding: 14px 16px; margin: 12px 0; }
   .hero b { font-size: 20px; }
-  .toggle { display: flex; gap: 6px; margin: 8px 0 12px; }
-  .toggle button {
-    flex: 1; padding: 8px; border-radius: 10px; border: 1px solid var(--line);
-    background: var(--card); color: var(--text); font: inherit; font-size: 14px;
-  }
-  .toggle button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 
   /* Main comparison table */
   table {
@@ -49,11 +43,10 @@
   th a::after { content: " ›"; color: var(--muted); }
   td:first-child, th:first-child { text-align: left; color: var(--muted); font-size: 13px; padding-left: 12px; width: 26%; }
   tr:last-child td { border-bottom: 0; }
-  .lead { background: var(--accent-soft); }
-  th.lead { color: var(--accent); }
-  .best { font-weight: 700; }
-  .big td { font-size: 20px; }
-  .big td:first-child { font-size: 14px; color: var(--text); font-weight: 600; }
+  /* Each snow row highlights its own leader: observed (Fell) with a solid
+     fill, forecast (Coming) with a dashed outline. */
+  .lead { background: var(--accent-soft); font-weight: 700; border-radius: 14px;
+          box-shadow: inset 0 0 0 4px var(--card); }   /* card-colored ring: ties stay separate */
   .note { display: block; font-size: 10px; color: var(--muted); font-weight: 400; line-height: 1.2; margin-top: 2px; }
 
   /* Tap-to-expand zone details */
@@ -186,8 +179,9 @@
 
   /* Fell (observed) vs Coming (forecast). Forecast styling is dashed and
      outlined everywhere (as in the charts); observed is solid and filled. */
-  .hero.coming { background: none; border: 1.5px dashed var(--accent); padding: 10px 16px; }
-  .hero.coming b { font-size: 17px; }
+  .hero.summary { padding: 9px 14px; margin: 10px 0; font-size: 15px; line-height: 1.45; }
+  .hero.summary b { font-size: inherit; }
+  .hero.summary .c { color: var(--accent); }
   .sec td, td.sec {
     text-align: left; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
     color: var(--muted); padding: 12px 12px 4px; border-bottom: 1px solid var(--line); width: auto;
@@ -195,8 +189,8 @@
   .sec td span { text-transform: none; letter-spacing: 0; font-weight: 400; }
   .sec.coming td { color: var(--accent); border-top: 2px dashed var(--line); }
   .fcrow td { border-bottom-style: dashed; }
-  .fcrow td:not(:first-child) { font-size: 18px; font-weight: 600; }
-  .fcrow.small td:not(:first-child) { font-size: 16px; }
+  .snow td:not(:first-child) { font-size: 18px; font-weight: 600; }
+  .snow.small td:not(:first-child) { font-size: 16px; }
   .rng { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
   .most { outline: 2px dashed var(--accent); outline-offset: -5px; border-radius: 10px; color: var(--accent); }
 
@@ -227,13 +221,7 @@
   </section>
 
   <section id="tab-utah">
-  <div class="hero" id="hero"></div>
-  <div class="hero coming" id="coming-hero"></div>
-
-  <div class="toggle" id="toggle">
-    <button data-key="new_24h" class="on">Fell 24 hours</button>
-    <button data-key="new_7d">Fell 7 days</button>
-  </div>
+  <div class="hero summary" id="hero"></div>
 
   <table id="compare"></table>
 
@@ -246,9 +234,7 @@
 // JavaScript runs in the browser. This page is "static": it just fetches the
 // data.json file the Python script wrote and turns it into HTML.
 
-const LABELS = { new_24h: "24 hours", new_48h: "48 hours", new_7d: "7 days" };
 let data = null;
-let leadKey = "new_24h";   // which window decides the leader
 
 const inches = v => v == null ? "–" : Math.round(v) + '"';
 const degrees = v => v == null ? "–" : Math.round(v) + "°";
@@ -652,15 +638,6 @@ function densityText(d) {
 function render() {
   const zones = data.zones;
 
-  // Find the leader for the chosen window.
-  const max = Math.max(...zones.map(z => z[leadKey] ?? -1));
-  const leaders = zones.filter(z => (z[leadKey] ?? -1) === max && max >= 1);
-
-  document.getElementById("hero").innerHTML = leaders.length === 0
-    ? `<b>No new snow</b><div class="sub">Fell: nothing in the last ${LABELS[leadKey]}</div>`
-    : `<b>${leaders.map(z => z.name).join(" & ")}</b> ${leaders.length > 1 ? "tie" : "leads"}
-       <div class="sub">Fell: ${inches(max)} in the last ${LABELS[leadKey]} (zone average)</div>`;
-
   // Forecast windows ("Coming"): NWS is the main number; the model range is
   // added only when the models disagree (same rule as the chart's summary).
   const next = (z, h) => z.future && z.future.next && z.future.next[h];
@@ -671,31 +648,36 @@ function render() {
     const range = n.lo_in != null && n.agree === false ? `<span class="rng">(${Math.round(n.lo_in)}–${snowAmt(n.hi_in)})</span>` : "";
     return `${n.nws_in == null ? "–" : snowAmt(n.nws_in)}${range}`;
   };
-  const comingMax = Math.max(...zones.map(z => nws(z, "24") ?? -1));
-  const most = zones.filter(z => nws(z, "24") === comingMax && comingMax >= 1);
-  document.getElementById("coming-hero").innerHTML = most.length
-    ? `<b>${most.map(z => z.name).join(" & ")}</b> ${most.length > 1 ? "tie for" : "has"} the most coming
-       <div class="sub">Coming: ${snowAmt(comingMax)} in the next 24 hours (NWS forecast)</div>`
-    : `<b>Little coming</b><div class="sub">Coming: no zone has 1"+ forecast in the next 24 hours</div>`;
+
+  // The leading zone(s) for one row, or [] if no zone has 1"+.
+  const leadersBy = value => {
+    const top = Math.max(...zones.map(z => value(z) ?? -1));
+    return { top, zones: top >= 1 ? zones.filter(z => value(z) === top) : [] };
+  };
+  const fell24 = leadersBy(z => z.new_24h), fell7 = leadersBy(z => z.new_7d);
+  const coming24 = leadersBy(z => nws(z, "24")), coming72 = leadersBy(z => nws(z, "72"));
+  const names = l => l.zones.map(z => z.name).join(" & ");
+
+  // One compact summary: what fell (first), then what's coming.
+  const fellText = fell24.zones.length ? `${names(fell24)} ${inches(fell24.top)} in 24h` : "none in 24h";
+  const comingText = coming24.zones.length ? `${names(coming24)} ${snowAmt(coming24.top)} next 24h` : `under 1" next 24h`;
+  document.getElementById("hero").innerHTML =
+    `<b>Fell:</b> ${fellText} · <b class="c">Coming:</b> ${comingText}`;
 
   // Main comparison table, in three labeled sections: Fell, Coming, Now.
-  const isLead = z => leaders.includes(z) ? "lead" : "";
-  const rowMax = key => Math.max(...zones.map(z => z[key] ?? -Infinity));
   const sec = (cls, title, sub) => `<tr class="sec ${cls}"><td colspan="${zones.length + 1}">${title} <span>${sub}</span></td></tr>`;
+  const row = (cls, label, lead, hl, cell) => `<tr class="snow ${cls}"><td>${label}</td>${zones.map(z =>
+    `<td class="${lead.zones.includes(z) ? hl : ""}">${cell(z)}</td>`).join("")}</tr>`;
   let html = `<tr><th></th>${zones.map(z =>
     `<th><a href="#zone-${z.id}" data-open="${z.id}">${z.name}${z.flagged ? " ⚠" : ""}</a></th>`).join("")}</tr>`;
 
   html += sec("fell", "✓ Fell", "measured at SNOTEL stations");
-  for (const [label, key] of [["Last 24h", "new_24h"], ["Last 7 days", "new_7d"]]) {
-    const m = rowMax(key);
-    html += `<tr class="${key === leadKey ? "big" : ""}"><td>${label}</td>${zones.map(z =>
-      `<td class="${isLead(z)} ${z[key] === m && m >= 1 ? "best" : ""}">${inches(z[key])}</td>`).join("")}</tr>`;
-  }
+  html += row("", "Last 24h", fell24, "lead", z => inches(z.new_24h));
+  html += row("small", "Last 7 days", fell7, "lead", z => inches(z.new_7d));
 
   html += sec("coming", "→ Coming", "NWS forecast (model range if they disagree)");
-  html += `<tr class="fcrow"><td>Next 24h</td>${zones.map(z =>
-    `<td class="${most.includes(z) ? "most" : ""}">${comingCell(z, "24")}</td>`).join("")}</tr>`;
-  html += `<tr class="fcrow small"><td>Next 72h</td>${zones.map(z => `<td>${comingCell(z, "72")}</td>`).join("")}</tr>`;
+  html += row("fcrow", "Next 24h", coming24, "most", z => comingCell(z, "24"));
+  html += row("fcrow small", "Next 72h", coming72, "most", z => comingCell(z, "72"));
 
   html += sec("now", "Now", "snowpack, roads, surface");
   html += `<tr><td>Base</td>${zones.map(z =>
@@ -768,15 +750,6 @@ function render() {
     "Updated " + ago(data.generated) + " · SNOTEL";
 }
 
-document.getElementById("toggle").addEventListener("click", e => {
-  if (!e.target.dataset.key) return;
-  leadKey = e.target.dataset.key;
-  document.querySelectorAll("#toggle button").forEach(b => b.classList.toggle("on", b === e.target));
-  // Remember which zones were open so re-rendering doesn't collapse them.
-  const open = [...document.querySelectorAll("details[open]")].map(d => d.id);
-  render();
-  open.forEach(id => document.getElementById(id).open = true);
-});
 
 // Tapping a zone name in the table opens that zone's details and scrolls to it.
 document.getElementById("compare").addEventListener("click", e => {
