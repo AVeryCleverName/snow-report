@@ -207,8 +207,8 @@ ROADS = {
 
 # Optional email when one of these roads closes (once per closure; re-arms
 # when the road reopens). Uses the same Gmail secrets as the storm alerts.
-# Off by default: set to True to turn on.
-ROAD_CLOSURE_EMAIL = False
+# Set to False to turn off.
+ROAD_CLOSURE_EMAIL = True
 ROAD_CLOSURE_ROADS = ["sr210", "sr190"]
 
 # --- Update schedule --------------------------------------------------------

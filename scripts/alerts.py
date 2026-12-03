@@ -202,6 +202,7 @@ def check_roads(report, state):
         if not road:
             continue
         closed = road["status"] == "closed"
+        print(f'{road["name"]}: {road["label"]}{" (closure email already sent)" if road_id in state else ""}')
         if closed and road_id not in state:
             reason = next((e["text"] for e in road["events"] if e["full_closure"]), "")
             print(f'{road["name"]}: CLOSED, emailing')
