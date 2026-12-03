@@ -37,7 +37,7 @@ SNAPSHOTS = ROOT / "state" / "forecasts"   # one saved forecast per day
 
 # Bump this whenever the weather part of data.json changes shape, so a run
 # never reuses an old-format copy from the live site.
-DATA_VERSION = 2
+DATA_VERSION = 3
 
 
 # --- Step 1: download ----------------------------------------------------------

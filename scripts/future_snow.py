@@ -65,6 +65,38 @@ def model_daily(series, tz, days, now, scale):
     return [None if d in missing else totals[d] for d in days]
 
 
+def nws_window(fc, now, hours):
+    """NWS snowfall in the next `hours` hours, or None if NWS doesn't reach that far.
+
+    Counts the hours that haven't ended yet and start before now + hours.
+    (The hour already under way counts in full: the closest NWS can do.)
+    """
+    if not fc or not fc["snow_in"]:
+        return None
+    end = now + timedelta(hours=hours)
+    if max(fc["snow_in"]) + timedelta(hours=1) < end:
+        return None
+    return sum(v for t, v in fc["snow_in"].items() if t + timedelta(hours=1) > now and t < end)
+
+
+def model_window(series, tz, now, hours, scale):
+    """One model's snowfall in the next `hours` hours, or None if it has gaps.
+
+    Open-Meteo labels each hour by its end time, so count the hours ending
+    after now and no later than now + hours (plus the one under way).
+    """
+    end = now + timedelta(hours=hours)
+    total, count = 0.0, 0
+    for label, inches in series:
+        t = datetime.fromisoformat(label).replace(tzinfo=tz)
+        if now < t <= end + timedelta(hours=1):
+            if inches is None:
+                return None
+            total += inches * scale
+            count += 1
+    return total if count >= hours else None
+
+
 def running_total(daily):
     """[2, 3, None, 1] -> [2, 5, None, None]: stops at the first gap."""
     out, total = [], 0
@@ -107,6 +139,20 @@ def build(fc, lat, lon, tz_name, elev_ft, place, ratio=None):
         raw = {}
     scale = ratio / config.OPENMETEO_RAW_RATIO
     models = {m: model_daily(series, tz, days, now, scale) for m, series in raw.items()}
+
+    # Rolling windows from now (next 24h / 72h) for the zone's main card.
+    # Unlike the chart's calendar days, these don't depend on the time of day.
+    windows = {}
+    for hours in config.NEXT_HOURS:
+        vals = [v for v in (model_window(series, tz, now, hours, scale) for series in raw.values())
+                if v is not None]
+        enough = len(vals) >= config.FUTURE_MIN_MODELS
+        lo, hi = (min(vals), max(vals)) if enough else (None, None)
+        windows[str(hours)] = {
+            "nws_in": r1(nws_window(fc, now, hours)),
+            "lo_in": r1(lo), "hi_in": r1(hi), "models": len(vals),
+            "agree": agree(lo, hi) if enough else None,
+        }
     # A model with no data at all (not even day 1) isn't shown or counted.
     models = {m: d for m, d in models.items() if d[0] is not None}
 
@@ -124,16 +170,11 @@ def build(fc, lat, lon, tz_name, elev_ft, place, ratio=None):
         hi.append(r1(max(vals)) if enough else None)
         count.append(len(vals))
 
-    k = config.FUTURE_SUMMARY_DAYS - 1          # list index of the summary's last day
-    summary = {
-        "days": config.FUTURE_SUMMARY_DAYS,
-        "through": days[k].isoformat(),
-        "nws_in": r1(nws_cum[k]),
-        "lo_in": lo[k],
-        "hi_in": hi[k],
-        "models": count[k],
-        "agree": agree(lo[k], hi[k]) if lo[k] is not None else None,
-    }
+    # The summary line reuses the card's rolling window, so the chart and
+    # the card always show the same numbers.
+    w = windows[str(config.FUTURE_SUMMARY_HOURS)]
+    summary = dict(w, hours=config.FUTURE_SUMMARY_HOURS,
+                   through=(now + timedelta(hours=config.FUTURE_SUMMARY_HOURS)).isoformat())
     return {
         "dates": [d.isoformat() for d in days],
         "nws_in": [r1(v) for v in nws],
@@ -151,6 +192,7 @@ def build(fc, lat, lon, tz_name, elev_ft, place, ratio=None):
         "ratio": ratio,
         "nws_grid_elev_ft": fc["grid_elev_ft"] if fc else None,
         "counted_from": now.isoformat(),
+        "next": windows,          # {"24": {...}, "72": {...}}
     }
 
 

@@ -53,6 +53,7 @@
   th.lead { color: var(--accent); }
   .best { font-weight: 700; }
   .big td { font-size: 20px; }
+  .big td:first-child { font-size: 14px; color: var(--text); font-weight: 600; }
   .note { display: block; font-size: 10px; color: var(--muted); font-weight: 400; line-height: 1.2; margin-top: 2px; }
 
   /* Tap-to-expand zone details */
@@ -183,6 +184,22 @@
   .body .para a { color: var(--accent); }
   .cam { display: inline-block; margin-top: 4px; font-size: 13px; color: var(--accent); text-decoration: none; }
 
+  /* Fell (observed) vs Coming (forecast). Forecast styling is dashed and
+     outlined everywhere (as in the charts); observed is solid and filled. */
+  .hero.coming { background: none; border: 1.5px dashed var(--accent); padding: 10px 16px; }
+  .hero.coming b { font-size: 17px; }
+  .sec td, td.sec {
+    text-align: left; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+    color: var(--muted); padding: 12px 12px 4px; border-bottom: 1px solid var(--line); width: auto;
+  }
+  .sec td span { text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .sec.coming td { color: var(--accent); border-top: 2px dashed var(--line); }
+  .fcrow td { border-bottom-style: dashed; }
+  .fcrow td:not(:first-child) { font-size: 18px; font-weight: 600; }
+  .fcrow.small td:not(:first-child) { font-size: 16px; }
+  .rng { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
+  .most { outline: 2px dashed var(--accent); outline-offset: -5px; border-radius: 10px; color: var(--accent); }
+
   /* Stale-data banner: shown when data.json hasn't been regenerated in 3+ hours */
   .banner {
     margin: 12px 0 0; padding: 10px 14px; border-radius: 10px;
@@ -211,11 +228,11 @@
 
   <section id="tab-utah">
   <div class="hero" id="hero"></div>
+  <div class="hero coming" id="coming-hero"></div>
 
   <div class="toggle" id="toggle">
-    <button data-key="new_24h" class="on">24 hours</button>
-    <button data-key="new_48h">48 hours</button>
-    <button data-key="new_7d">7 days</button>
+    <button data-key="new_24h" class="on">Fell 24 hours</button>
+    <button data-key="new_7d">Fell 7 days</button>
   </div>
 
   <table id="compare"></table>
@@ -408,13 +425,14 @@ const shortDay = (date, i) => i === 0 ? "Today"
 const range = (lo, hi) => Math.round(lo) === Math.round(hi) ? snowAmt(hi) : `${Math.round(lo)}–${snowAmt(hi)}`;
 
 function futureSummary(f) {
+  // Same rolling window as the card's "Next 72h" (from now, not calendar days).
   const s = f.summary;
-  const through = new Date(s.through + "T12:00").toLocaleDateString([], { weekday: "short" });
+  const through = new Date(s.through).toLocaleString([], { weekday: "short", hour: "numeric" });
   const nws = s.nws_in == null ? "" : ` · NWS ${snowAmt(s.nws_in)}`;
   if (s.lo_in == null)
-    return `<p class="fsum"><b>Next ${s.days} days: ${s.nws_in == null ? "–" : "NWS " + snowAmt(s.nws_in)}</b>
+    return `<p class="fsum"><b>Next ${s.hours}h: ${s.nws_in == null ? "–" : "NWS " + snowAmt(s.nws_in)}</b>
       <span class="meta">(model range unavailable)</span></p>`;
-  return `<p class="fsum"><b>Next ${s.days} days: ${range(s.lo_in, s.hi_in)}</b>
+  return `<p class="fsum"><b>Next ${s.hours}h: ${range(s.lo_in, s.hi_in)}</b>
     <span class="meta">(${s.agree ? "models agree" : "models disagree"})${nws} · through ${through}</span></p>`;
 }
 
@@ -639,39 +657,65 @@ function render() {
   const leaders = zones.filter(z => (z[leadKey] ?? -1) === max && max >= 1);
 
   document.getElementById("hero").innerHTML = leaders.length === 0
-    ? `<b>No new snow</b><div class="sub">in the last ${LABELS[leadKey]}</div>`
+    ? `<b>No new snow</b><div class="sub">Fell: nothing in the last ${LABELS[leadKey]}</div>`
     : `<b>${leaders.map(z => z.name).join(" & ")}</b> ${leaders.length > 1 ? "tie" : "leads"}
-       <div class="sub">${inches(max)} new in the last ${LABELS[leadKey]} (zone average)</div>`;
+       <div class="sub">Fell: ${inches(max)} in the last ${LABELS[leadKey]} (zone average)</div>`;
 
-  // Main comparison table: new snow, base, % of normal. Nothing else.
+  // Forecast windows ("Coming"): NWS is the main number; the model range is
+  // added only when the models disagree (same rule as the chart's summary).
+  const next = (z, h) => z.future && z.future.next && z.future.next[h];
+  const nws = (z, h) => (next(z, h) || {}).nws_in ?? null;
+  const comingCell = (z, h) => {
+    const n = next(z, h);
+    if (!n) return "–";
+    const range = n.lo_in != null && n.agree === false ? `<span class="rng">(${Math.round(n.lo_in)}–${snowAmt(n.hi_in)})</span>` : "";
+    return `${n.nws_in == null ? "–" : snowAmt(n.nws_in)}${range}`;
+  };
+  const comingMax = Math.max(...zones.map(z => nws(z, "24") ?? -1));
+  const most = zones.filter(z => nws(z, "24") === comingMax && comingMax >= 1);
+  document.getElementById("coming-hero").innerHTML = most.length
+    ? `<b>${most.map(z => z.name).join(" & ")}</b> ${most.length > 1 ? "tie for" : "has"} the most coming
+       <div class="sub">Coming: ${snowAmt(comingMax)} in the next 24 hours (NWS forecast)</div>`
+    : `<b>Little coming</b><div class="sub">Coming: no zone has 1"+ forecast in the next 24 hours</div>`;
+
+  // Main comparison table, in three labeled sections: Fell, Coming, Now.
   const isLead = z => leaders.includes(z) ? "lead" : "";
   const rowMax = key => Math.max(...zones.map(z => z[key] ?? -Infinity));
+  const sec = (cls, title, sub) => `<tr class="sec ${cls}"><td colspan="${zones.length + 1}">${title} <span>${sub}</span></td></tr>`;
   let html = `<tr><th></th>${zones.map(z =>
-    `<th class="${isLead(z)}"><a href="#zone-${z.id}" data-open="${z.id}">${z.name}${z.flagged ? " ⚠" : ""}</a></th>`).join("")}</tr>`;
+    `<th><a href="#zone-${z.id}" data-open="${z.id}">${z.name}${z.flagged ? " ⚠" : ""}</a></th>`).join("")}</tr>`;
 
-  for (const [label, key] of [["New 24h", "new_24h"], ["New 48h", "new_48h"], ["New 7 days", "new_7d"]]) {
+  html += sec("fell", "✓ Fell", "measured at SNOTEL stations");
+  for (const [label, key] of [["Last 24h", "new_24h"], ["Last 7 days", "new_7d"]]) {
     const m = rowMax(key);
     html += `<tr class="${key === leadKey ? "big" : ""}"><td>${label}</td>${zones.map(z =>
       `<td class="${isLead(z)} ${z[key] === m && m >= 1 ? "best" : ""}">${inches(z[key])}</td>`).join("")}</tr>`;
   }
+
+  html += sec("coming", "→ Coming", "NWS forecast (model range if they disagree)");
+  html += `<tr class="fcrow"><td>Next 24h</td>${zones.map(z =>
+    `<td class="${most.includes(z) ? "most" : ""}">${comingCell(z, "24")}</td>`).join("")}</tr>`;
+  html += `<tr class="fcrow small"><td>Next 72h</td>${zones.map(z => `<td>${comingCell(z, "72")}</td>`).join("")}</tr>`;
+
+  html += sec("now", "Now", "snowpack, roads, surface");
   html += `<tr><td>Base</td>${zones.map(z =>
-    `<td class="${isLead(z)}">${inches(z.base.depth_in)}<span class="note">${z.base.station}<br>${feet(z.base.elev_ft)}</span></td>`).join("")}</tr>`;
+    `<td>${inches(z.base.depth_in)}<span class="note">${z.base.station}<br>${feet(z.base.elev_ft)}</span></td>`).join("")}</tr>`;
   // "Snowbird only" when just one of the zone's stations has a 30-year median.
   const pctNote = z => z.pct_from.length === 1 && z.stations.length > 1
     ? `<span class="note">${z.pct_from[0]} only</span>` : "";
   html += `<tr><td>% of normal<span class="note">SWE vs median</span></td>${zones.map(z =>
-    `<td class="${isLead(z)}">${pct(z.pct_median)}${pctNote(z)}</td>`).join("")}</tr>`;
+    `<td>${pct(z.pct_median)}${pctNote(z)}</td>`).join("")}</tr>`;
   if (data.roads) {
     const rt = roadTime();
     html += `<tr><td>Roads<span class="note">as of ${rt.text}</span></td>${zones.map(z => {
       const rs = (data.roads.zones[z.id] || []);
       const worst = rs.reduce((w, r) => ROAD_RANK[r.status] > ROAD_RANK[w.status] ? r : w, rs[0]);
-      return `<td class="${isLead(z)}">${worst ? roadChip(worst) : "–"}${rs.length > 1 && worst
+      return `<td>${worst ? roadChip(worst) : "–"}${rs.length > 1 && worst
         ? `<span class="note">${worst.status === "open" ? "all open" : worst.name.split(" ")[0]}</span>` : ""}</td>`;
     }).join("")}</tr>`;
   }
   html += `<tr><td>Snow quality<span class="note">since last 2"+</span></td>${zones.map(z =>
-    `<td class="${isLead(z)}">${chip(z.quality && z.quality.label)}</td>`).join("")}</tr>`;
+    `<td>${chip(z.quality && z.quality.label)}</td>`).join("")}</tr>`;
   document.getElementById("compare").innerHTML = html;
 
   // Tap-to-expand details for each zone. <details> is built into HTML:
@@ -694,9 +738,9 @@ function render() {
         <h3>Snowpack</h3>
         ${sparkline(z.spark)}
         <dl>
-          ${bestRow("New 24h", "new_24h")}
-          ${bestRow("New 48h", "new_48h")}
-          ${bestRow("New 7 days", "new_7d")}
+          ${bestRow("Fell 24h", "new_24h")}
+          ${bestRow("Fell 48h", "new_48h")}
+          ${bestRow("Fell 7 days", "new_7d")}
           <dt>Season est.</dt><dd>${inches(z.season_est_in)} <span class="meta">since ${new Date(data.season_start + "T12:00").toLocaleDateString([], { month: "short", day: "numeric" })}</span></dd>
           ${z.density ? `<dt>Density (24h)</dt><dd>${densityText(z.density)}</dd>` : ""}
           <dt>Temp</dt><dd>${degrees(z.temp_f)}</dd>

@@ -125,7 +125,8 @@ LONG_RANGE_DAYS = (4, 7)
 # several independent weather models (via Open-Meteo) predict.
 FUTURE_DAYS = 7               # today = day 1 (only the hours still to come)
 FUTURE_CONFIDENT_DAYS = 3     # days after this are drawn faded: lower confidence
-FUTURE_SUMMARY_DAYS = 3       # the one-line summary covers days 1-3
+FUTURE_SUMMARY_HOURS = 72     # the chart's one-line summary: the same rolling
+                              # window as the card's "Next 72h", so they match
 
 # Open-Meteo model IDs: one per modeling center, so the range shows real
 # disagreement instead of the same model counted twice. All were checked to
@@ -158,6 +159,9 @@ FUTURE_MIN_MODELS = 3         # fewer models than this for a day = no range draw
 # "snow_ratio" (Sierra snow is wetter).
 FUTURE_SNOW_RATIO = 12
 OPENMETEO_RAW_RATIO = 7
+
+# Rolling forecast windows on each zone's main card ("Coming"), in hours.
+NEXT_HOURS = (24, 72)         # must include FUTURE_SUMMARY_HOURS
 
 # "Models agree" when the lowest model total is at least half the highest
 # (10-16" agrees; 4-15" doesn't), or when all are within 3" of each other
