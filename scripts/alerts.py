@@ -27,6 +27,10 @@ Delivery is tracked per channel ("channels": ["ntfy", "email"]). If one
 channel fails (say Gmail rejects the password), the next hourly run retries
 just that channel; the ones that worked aren't sent twice.
 
+ROAD CLOSURES (optional, off unless ROAD_CLOSURE_EMAIL = True in config.py):
+one email when SR-210 or SR-190 closes, kept in state/road_alerts.json
+the same way, re-armed when the road reopens. Email only, no ntfy.
+
 SECRETS: the ntfy topic and Gmail login come from environment variables
 that the workflow fills from GitHub Secrets. They're never in the code,
 because this repo is public.
@@ -46,7 +50,8 @@ import config
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "site" / "data.json"
 STATE = ROOT / "state" / "alerts.json"
-PAGE_URL = "https://averyclevername.github.io/snow-report/#watch"
+ROAD_STATE = ROOT / "state" / "road_alerts.json"
+PAGE_URL = config.SITE_URL + "#watch"
 
 
 # --- Channels ----------------------------------------------------------------
@@ -178,6 +183,41 @@ def check(report, state):
     return new_state
 
 
+def check_roads(report, state):
+    """Email once when a road in ROAD_CLOSURE_ROADS closes. Returns new state.
+
+    State looks like {"sr210": {"closed_at": "...", "label": "Closed"}}.
+    A road is listed once its closure email went out; it's removed (re-armed)
+    when UDOT shows it open again. If this run's road data is missing or
+    stale (UDOT unreachable), nothing changes.
+    """
+    roads = report.get("roads")
+    if not roads or roads.get("stale"):
+        print("Roads: no fresh UDOT data, skipping closure check")
+        return state
+    by_id = {r["id"]: r for rs in roads["zones"].values() for r in rs}
+    new_state = dict(state)
+    for road_id in config.ROAD_CLOSURE_ROADS:
+        road = by_id.get(road_id)
+        if not road:
+            continue
+        closed = road["status"] == "closed"
+        if closed and road_id not in state:
+            reason = next((e["text"] for e in road["events"] if e["full_closure"]), "")
+            print(f'{road["name"]}: CLOSED, emailing')
+            sent = send_email(f'🚧 {road["name"]} is closed',
+                              f'UDOT shows {road["name"]} closed.\n{reason}\n\n'
+                              f'Road status: {config.SITE_URL}\n')
+            if sent:
+                new_state[road_id] = {"closed_at": roads["generated"], "label": road["label"]}
+            elif sent is None:
+                print("  email isn't set up (GMAIL_* / ALERT_EMAIL secrets)")
+        elif not closed and road_id in state:
+            print(f'{road["name"]}: reopened ({road["label"]}), re-armed')
+            del new_state[road_id]
+    return new_state
+
+
 if __name__ == "__main__":
     # sys.argv is the list of words typed after "python3": ["scripts/alerts.py", "--test"]
     if "--test" in sys.argv:
@@ -196,3 +236,10 @@ if __name__ == "__main__":
         STATE.parent.mkdir(exist_ok=True)
         STATE.write_text(json.dumps(new_state, indent=2) + "\n")
         print("state changed: state/alerts.json updated")
+
+    if config.ROAD_CLOSURE_EMAIL:
+        road_state = json.loads(ROAD_STATE.read_text()) if ROAD_STATE.exists() else {}
+        new_road_state = check_roads(report, road_state)
+        if new_road_state != road_state:
+            ROAD_STATE.write_text(json.dumps(new_road_state, indent=2) + "\n")
+            print("state changed: state/road_alerts.json updated")

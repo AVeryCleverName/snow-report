@@ -164,3 +164,53 @@ OPENMETEO_RAW_RATIO = 7
 # (0-2" agrees: nobody expects much).
 AGREE_MIN_FRACTION = 0.5
 AGREE_WITHIN_IN = 3
+
+# --- Roads (UDOT Traffic API) ------------------------------------------------
+# Per zone, the roads to report. roads.py explains the matching; in short a
+# UDOT item counts for a road if its name matches `match` (a regular
+# expression: \b = word boundary, [- ]? = optional dash or space) AND it's
+# inside `bbox` = (south lat, west lon, north lat, east lon).
+# `camera_near` picks the road's camera closest to that point.
+ROADS = {
+    "lcc": [
+        {"id": "sr210", "name": "SR-210 Little Cottonwood",
+         "match": r"\b(SR|UT|State Route)[- ]?210\b|Little Cottonwood",
+         # Canyon mouth (Wasatch Blvd) up to Alta.
+         "bbox": (40.555, -111.81, 40.625, -111.60),
+         "camera_near": (40.585, -111.66)},           # upper canyon, near Snowbird
+    ],
+    "bcc": [
+        {"id": "sr190", "name": "SR-190 Big Cottonwood",
+         "match": r"\b(SR|UT|State Route)[- ]?190\b|Big Cottonwood",
+         # Canyon mouth up to Brighton. Guardsman Pass (closed all winter)
+         # is left out, or SR-190 would read "closed" from November to June.
+         "bbox": (40.58, -111.81, 40.66, -111.575),
+         "exclude": r"Guardsman",
+         "camera_near": (40.62, -111.60)},            # Solitude
+    ],
+    "pc": [
+        {"id": "i80", "name": "I-80 Parleys",
+         "match": r"\bI[- ]?80\b|Interstate 80|Parleys",
+         # I-215 junction up Parleys Canyon to Kimball Junction.
+         "bbox": (40.68, -111.81, 40.78, -111.53),
+         "camera_near": (40.744, -111.633)},          # Parleys Summit
+        {"id": "sr224", "name": "SR-224 Kimball Jct–Park City",
+         "match": r"\b(SR|UT|State Route)[- ]?224\b",
+         "bbox": (40.62, -111.56, 40.75, -111.47),
+         "camera_near": (40.69, -111.54)},
+    ],
+}
+
+# Optional email when one of these roads closes (once per closure; re-arms
+# when the road reopens). Uses the same Gmail secrets as the storm alerts.
+# Off by default: set to True to turn on.
+ROAD_CLOSURE_EMAIL = False
+ROAD_CLOSURE_ROADS = ["sr210", "sr190"]
+
+# --- Update schedule --------------------------------------------------------
+# The workflow runs every 10 minutes in winter, but SNOTEL is hourly and the
+# forecasts change slowly, so weather (SNOTEL, NWS, Open-Meteo) is fetched
+# again only when the live site's copy is older than this. Roads refresh on
+# every run.
+WEATHER_MAX_AGE_MIN = 55
+SITE_URL = "https://averyclevername.github.io/snow-report/"

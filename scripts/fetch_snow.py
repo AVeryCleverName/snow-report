@@ -11,6 +11,7 @@ documentation for humans. Python ignores it when running.
 # These all come with Python (the "standard library"), so nothing to install.
 import json                      # convert between JSON text and Python dicts/lists
 import math                      # for floor()
+import os                        # read environment variables
 import statistics                # for median()
 import urllib.parse              # build safe URLs (escapes spaces, commas, etc.)
 import urllib.request            # make HTTP requests (download data)
@@ -21,6 +22,7 @@ import config                    # our own config.py, sitting next to this file
 import future_snow               # our own future_snow.py: the future-snow chart
 import nws                       # our own nws.py: National Weather Service forecasts
 import openmeteo                 # our own openmeteo.py: long-range model snowfall
+import roads                     # our own roads.py: UDOT road status
 
 AWDB_URL = "https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/data"
 
@@ -32,6 +34,10 @@ MST = timezone(timedelta(hours=-7))
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "site" / "data.json"
 SNAPSHOTS = ROOT / "state" / "forecasts"   # one saved forecast per day
+
+# Bump this whenever the weather part of data.json changes shape, so a run
+# never reuses an old-format copy from the live site.
+DATA_VERSION = 2
 
 
 # --- Step 1: download ----------------------------------------------------------
@@ -589,16 +595,75 @@ def build_report():
     }
 
 
+def load_live():
+    """The data.json currently on the website, or None.
+
+    Every Action run starts on a fresh machine with no data.json, so the
+    live site is our memory of the last run. "?t=" asks the CDN for a fresh
+    copy instead of a cached one.
+    """
+    url = f"{config.SITE_URL}data.json?t={int(datetime.now().timestamp())}"
+    try:
+        with urllib.request.urlopen(url, timeout=30) as response:
+            return json.load(response)
+    except Exception as err:
+        print(f"  (couldn't load the live data.json: {err})")
+        return None
+
+
+def weather_age_min(report):
+    """Minutes since that report's weather was fetched."""
+    generated = datetime.fromisoformat(report["generated"])
+    return (datetime.now(timezone.utc) - generated).total_seconds() / 60
+
+
+def reusable(live):
+    """Can this run reuse the live site's weather instead of fetching it?
+
+    No if: WEATHER_REFRESH=1 is set (the workflow sets it on pushes and
+    manual runs, so new code always produces fresh data), the live copy is
+    from an older version of this script, or it's more than
+    WEATHER_MAX_AGE_MIN old.
+    """
+    if os.environ.get("WEATHER_REFRESH") == "1" or not live:
+        return False
+    if live.get("version") != DATA_VERSION or "generated" not in live:
+        return False
+    return weather_age_min(live) < config.WEATHER_MAX_AGE_MIN
+
+
 # This block only runs when you execute the file directly (not when another
 # file imports it). It's the standard "main entry point" pattern in Python.
 if __name__ == "__main__":
-    report = build_report()
+    live = load_live()
+    if reusable(live):
+        print(f"Weather: reusing the live site's copy ({weather_age_min(live):.0f} min old)")
+        report = live
+    else:
+        print("Weather: fetching SNOTEL, NWS and Open-Meteo")
+        report = build_report()
+        report["version"] = DATA_VERSION
+        saved = future_snow.save_snapshot(report["zones"], SNAPSHOTS)
+        print(f"Saved today's forecast to {saved.relative_to(ROOT)}" if saved
+              else "Today's forecast snapshot already saved")
+
+    # Roads: every run. If UDOT fails, roads.build keeps the live copy (marked stale).
+    if roads.udot.key() or os.environ.get("UDOT_FIXTURES"):
+        report["roads"] = roads.build(previous=live.get("roads") if live else None)
+    else:
+        print("Roads: UDOT_API_KEY not set, keeping the previous road data")
+        report["roads"] = live.get("roads") if live else None
+    if report["roads"]:
+        for rs in report["roads"]["zones"].values():
+            for r in rs:
+                # Matched counts in the log make it easy to spot a road that
+                # matched nothing (a sign the name pattern or box is off).
+                print(f'  {r["name"]}: {r["label"]} ({r["segments"]} condition segments, '
+                      f'{len(r["events"])} events, camera: {r["camera"]["name"] if r["camera"] else "none"})')
+
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT.write_text(json.dumps(report, indent=2))
     print(f"Wrote {OUTPUT} ({OUTPUT.stat().st_size // 1024} KB)")
-    saved = future_snow.save_snapshot(report["zones"], SNAPSHOTS)
-    print(f"Saved today's forecast to {saved.relative_to(ROOT)}" if saved
-          else "Today's forecast snapshot already saved")
     for z in report["zones"]:
         print(f'  {z["name"]:<18} 24h {z["new_24h"]}"  7d {z["new_7d"]}"  '
               f'base {z["base"]["depth_in"]}" ({z["base"]["station"]})  '

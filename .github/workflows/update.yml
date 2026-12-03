@@ -7,9 +7,14 @@ name: Update snow report
 on:
   schedule:
     # Cron syntax: minute hour day month weekday (in UTC).
-    # "17 * * * *" = minute 17 of every hour. Off the top of the hour because
-    # GitHub's runners are busiest at :00 and scheduled jobs get delayed.
-    - cron: "17 * * * *"
+    # Minutes end in 7 to stay off :00, when GitHub's runners are busiest
+    # and scheduled jobs get delayed (or occasionally skipped).
+    # November-April: every 10 minutes, for fresh road status.
+    - cron: "7,17,27,37,47,57 * * 1-4,11,12 *"
+    # May-October: hourly.
+    - cron: "17 * * 5-10 *"
+    # Weather (SNOTEL, NWS, Open-Meteo) is only re-fetched when the live
+    # copy is ~55+ minutes old; see WEATHER_MAX_AGE_MIN in config.py.
   workflow_dispatch:   # adds a "Run workflow" button on GitHub for manual runs
     inputs:
       test_alert:
@@ -39,7 +44,13 @@ jobs:
       - uses: actions/setup-python@v5         # install Python
         with:
           python-version: "3.12"
-      - name: Fetch snow data
+      - name: Fetch snow data and road status
+        env:
+          UDOT_API_KEY: ${{ secrets.UDOT_API_KEY }}
+          # Pushes and manual runs always fetch fresh weather, so new code
+          # never reuses data in an old format. Scheduled runs reuse the live
+          # site's weather when it's recent.
+          WEATHER_REFRESH: ${{ github.event_name != 'schedule' && '1' || '' }}
         run: python scripts/fetch_snow.py     # writes site/data.json
       - name: Send alerts
         env:
@@ -56,8 +67,9 @@ jobs:
           fi
           python scripts/alerts.py
       - name: Save alert state
-        # Commit state/ only if something in it changed: alert memory, or the
-        # day's forecast snapshot (state/forecasts/, written once per day).
+        # Commit state/ only if something in it changed: alert memory
+        # (storms, road closures), or the day's forecast snapshot
+        # (state/forecasts/, written once per day).
         # (Pushes made with the Action's built-in token don't trigger
         # another workflow run, so this can't loop.)
         #
