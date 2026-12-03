@@ -14,8 +14,9 @@ Parleys) and the `exclude` pattern drops parts we don't care about
 (Guardsman Pass, the closed-all-winter top of SR-190).
 
 HOW STATUS IS DECIDED (worst wins):
-  closed      - a current event marked as a full closure (not just a ramp),
-                or a road condition that says "closed"
+  closed      - a current FULL closure: UDOT marks the event IsFullClosure
+                and nothing in it says it's only part of the road (see
+                SIDE and LANE), or a road condition that says "closed" (same test)
   restricted  - a road-condition restriction other than "none", or a
                 current event that mentions traction devices or chains
   open        - none of the above
@@ -30,8 +31,22 @@ import config
 import udot
 
 TRACTION = re.compile(r"traction|chain|4wd|awd|four[- ]wheel|all[- ]wheel", re.I)
-CLOSED = re.compile(r"\bclosed\b|\bclosure\b", re.I)
-RAMP = re.compile(r"\bramp\b|\bexit\b|on-ramp|off-ramp", re.I)
+CLOSED = re.compile(r"\bclosed\b|\bclosures?\b", re.I)
+# Text that means only PART of the road is closed.
+# A ramp, exit or side road is always partial, even when UDOT says "all
+# lanes" (that's all the ramp's lanes). Kept narrow on purpose: a real
+# canyon closure may say "closed above the White Pine trailhead", which
+# must still count as full.
+SIDE = re.compile(r"\b(on-|off-)?ramps?\b|\bexit\b|picnic area road|parking lot|trailhead parking", re.I)
+# A lane or shoulder is partial unless the text says every lane is closed.
+LANE = re.compile(r"\blanes?\b|\bshoulders?\b", re.I)
+ALL_LANES = re.compile(r"\ball lanes\b|\bboth lanes\b|\bboth directions\b|\broad closed\b|"
+                       r"\bclosed to (all )?traffic\b", re.I)
+
+
+def partial(text):
+    """True if `text` describes closing only part of the road."""
+    return bool(SIDE.search(text)) or (bool(LANE.search(text)) and not ALL_LANES.search(text))
 
 
 # --- Map helpers ---------------------------------------------------------------
@@ -108,19 +123,37 @@ def first_line(text, limit=220):
     return line if len(line) <= limit else line[:limit - 1].rstrip() + "…"
 
 
-def is_full_closure(event):
-    text = " ".join(str(event.get(k) or "") for k in ("Description", "LanesAffected", "EventSubType"))
-    return bool(event.get("IsFullClosure")) and not RAMP.search(text)
+def closure_kind(event):
+    """"full", "partial" (lane, shoulder, ramp, side area) or None.
+
+    Only "full" makes a road Closed. UDOT's IsFullClosure flag is required,
+    and the event's own words must not say it's only part of the road;
+    lanes affected fewer than total lanes also means partial.
+    """
+    fields = ("Description", "Location", "LanesAffected", "EventSubType")
+    text = " ".join(str(event.get(k) or "") for k in fields)
+    total, affected = event.get("NumberOfTotalLanes"), event.get("NumberOfAffectedLanes")
+    some_lanes = total is not None and affected is not None and affected < total
+    if event.get("IsFullClosure") and not partial(text) and not some_lanes:
+        return "full"
+    if event.get("IsFullClosure") or event.get("EventType") == "closures" or CLOSED.search(text):
+        return "partial"
+    return None
 
 
 def summarize_event(event):
+    kind = closure_kind(event)
     return {
         "type": event.get("EventType") or "",
         "subtype": event.get("EventSubType") or "",
         "text": first_line(event.get("Description")),
         "location": event.get("Location") or "",
         "direction": event.get("DirectionOfTravel") or "",
-        "full_closure": is_full_closure(event),
+        "closure": kind,                     # "full", "partial" or None
+        "full_closure": kind == "full",
+        # UDOT's raw fields, kept so a wrong label can be traced.
+        "udot_full_closure_flag": bool(event.get("IsFullClosure")),
+        "lanes": event.get("LanesAffected") or "",
         "updated": event.get("LastUpdated"),
     }
 
@@ -159,7 +192,8 @@ def road_status(road, conditions, events, cameras, now_ts):
     traction_events = [s["text"] for s in summaries if TRACTION.search(s["text"] + " " + s["subtype"])]
 
     closed = (any(s["full_closure"] for s in summaries)
-              or any(CLOSED.search(c.get("RoadCondition") or "") for c in conds))
+              or any(CLOSED.search(c.get("RoadCondition") or "") and not partial(c.get("RoadCondition") or "")
+                     for c in conds))
     if closed:
         status = "closed"
     elif restrictions or traction_events:

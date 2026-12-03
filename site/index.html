@@ -180,6 +180,7 @@
   .road ul { margin: 4px 0 0; padding-left: 18px; font-size: 13px; }
   .road li { margin: 2px 0; }
   .restr { color: var(--warn); font-size: 13px; margin-top: 2px; }
+  .body .para a { color: var(--accent); }
   .cam { display: inline-block; margin-top: 4px; font-size: 13px; color: var(--accent); text-decoration: none; }
 
   /* Stale-data banner: shown when data.json hasn't been regenerated in 3+ hours */
@@ -539,7 +540,11 @@ function roadsSection(zoneId) {
       ? " · UDOT unreachable, showing last known" : rt.old ? " · may be out of date" : ""} · UDOT</div>`;
   html += rs.map(r => {
     const cond = [...r.surface, ...r.weather].join(" · ");
-    const events = r.events.map(e => `<li>${e.full_closure ? "<b>Full closure:</b> " : ""}${esc(e.text)}</li>`).join("");
+    // Only a full closure makes the road "Closed"; partial ones (a lane,
+    // shoulder, ramp or side road) are labeled so the difference is visible.
+    const kind = e => e.closure === "full" ? "<b>Full closure:</b> "
+      : e.closure === "partial" ? "<b>Partial closure:</b> " : "";
+    const events = r.events.map(e => `<li>${kind(e)}${esc(e.text)}</li>`).join("");
     return `<div class="road">
       <div class="rtop"><span>${esc(r.name)}</span>${roadChip(r)}</div>
       ${cond ? `<div class="meta">${esc(cond)}</div>` : ""}
@@ -548,8 +553,17 @@ function roadsSection(zoneId) {
       ${r.camera ? `<a class="cam" href="${esc(r.camera.url)}" target="_blank" rel="noopener">📷 ${esc(r.camera.name)} ›</a>` : ""}
     </div>`;
   }).join("");
+  if (ROAD_NOTES[zoneId]) html += `<p class="para meta">${ROAD_NOTES[zoneId]}</p>`;
   return html;
 }
+
+// Interlodge (staying indoors during avalanche control) is called by Alta
+// and Snowbird, not UDOT, so the road data can't show it.
+const ROAD_NOTES = {
+  lcc: `Interlodge isn't shown here; check <a href="https://www.alta.com/" target="_blank" rel="noopener">Alta</a>/<a
+    href="https://www.snowbird.com/the-mountain/mountain-report/current-conditions-weather/" target="_blank" rel="noopener">Snowbird</a>
+    or <a href="https://cottonwoodcanyons.udot.utah.gov/" target="_blank" rel="noopener">UDOT Cottonwood Canyons</a>.`,
+};
 
 // ---- Watch list tab ----
 function renderWatch() {
