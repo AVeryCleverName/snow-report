@@ -4,6 +4,11 @@
 
 name: Update snow report
 
+# The title each run gets in the Actions list, so you can tell at a glance
+# what started it: "(cron-job.org)", "(manual)", "(GitHub schedule)", or the
+# commit message for a push.
+run-name: "${{ github.event_name == 'workflow_dispatch' && format('Update snow report ({0})', inputs.source) || github.event_name == 'schedule' && 'Update snow report (GitHub schedule)' || github.event.head_commit.message }}"
+
 on:
   schedule:
     # Cron syntax: minute hour day month weekday (in UTC).
@@ -15,12 +20,27 @@ on:
     - cron: "17 * * 5-10 *"
     # Weather (SNOTEL, NWS, Open-Meteo) is only re-fetched when the live
     # copy is ~55+ minutes old; see WEATHER_MAX_AGE_MIN in config.py.
-  workflow_dispatch:   # adds a "Run workflow" button on GitHub for manual runs
+    #
+    # BACKUP ONLY: GitHub has never fired this schedule for this repo, so an
+    # outside service (cron-job.org) starts the workflow every 10 minutes
+    # through the workflow_dispatch API below. If both run, that's harmless:
+    # runs queue (see concurrency) and weather is still fetched ~hourly.
+  workflow_dispatch:   # the "Run workflow" button, and the API cron-job.org calls
     inputs:
       test_alert:
         description: "Send a test notification (ntfy + email)"
         type: boolean
         default: false
+      refresh_weather:
+        # The button defaults to fresh weather. cron-job.org sends "false",
+        # so its runs reuse recent weather like a scheduled run would.
+        description: "Fetch fresh weather even if the live copy is recent"
+        type: boolean
+        default: true
+      source:
+        description: "What started this run (shown in the run title)"
+        type: string
+        default: "manual"
   push:
     branches: [main]   # also run whenever you push new code
 
@@ -47,10 +67,11 @@ jobs:
       - name: Fetch snow data and road status
         env:
           UDOT_API_KEY: ${{ secrets.UDOT_API_KEY }}
-          # Pushes and manual runs always fetch fresh weather, so new code
-          # never reuses data in an old format. Scheduled runs reuse the live
-          # site's weather when it's recent.
-          WEATHER_REFRESH: ${{ github.event_name != 'schedule' && '1' || '' }}
+          # Pushes always fetch fresh weather, so new code never reuses data
+          # in an old format; so do manual runs unless refresh_weather is off.
+          # Scheduled and cron-job.org runs reuse the live site's weather
+          # while it's recent. (format() turns true/"true" alike into "true".)
+          WEATHER_REFRESH: "${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && format('{0}', inputs.refresh_weather) != 'false')) && '1' || '' }}"
         run: python scripts/fetch_snow.py     # writes site/data.json
       - name: Send alerts
         env:
