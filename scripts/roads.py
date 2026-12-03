@@ -152,8 +152,9 @@ def road_status(road, conditions, events, cameras, now_ts):
 
     restrictions = sorted({c["Restriction"].strip() for c in conds
                            if (c.get("Restriction") or "").strip().lower() not in ("", "none", "no restrictions")})
-    surface = sorted({c["RoadCondition"].strip() for c in conds if (c.get("RoadCondition") or "").strip()})
-    weather = sorted({c["WeatherCondition"].strip() for c in conds if (c.get("WeatherCondition") or "").strip()})
+    # UDOT mixes "Dry" and "wet"; .capitalize() makes duplicates match.
+    surface = sorted({c["RoadCondition"].strip().capitalize() for c in conds if (c.get("RoadCondition") or "").strip()})
+    weather = sorted({c["WeatherCondition"].strip().capitalize() for c in conds if (c.get("WeatherCondition") or "").strip()})
     summaries = [summarize_event(e) for e in evs]
     traction_events = [s["text"] for s in summaries if TRACTION.search(s["text"] + " " + s["subtype"])]
 
