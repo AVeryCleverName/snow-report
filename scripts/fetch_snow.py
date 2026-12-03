@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path         # nicer way to work with file paths
 
 import config                    # our own config.py, sitting next to this file
+import future_snow               # our own future_snow.py: the future-snow chart
 import nws                       # our own nws.py: National Weather Service forecasts
 import openmeteo                 # our own openmeteo.py: long-range model snowfall
 
@@ -30,6 +31,7 @@ MST = timezone(timedelta(hours=-7))
 # Path(__file__) is this script's location; .parent.parent is the project root.
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "site" / "data.json"
+SNAPSHOTS = ROOT / "state" / "forecasts"   # one saved forecast per day
 
 
 # --- Step 1: download ----------------------------------------------------------
@@ -437,6 +439,9 @@ def build_watch_list():
             "horizon": nws.snow_horizon(fc),
         }
         entry["long_range"] = long_range(r, fc["grid_elev_ft"])
+        # No station here, so models are adjusted to the NWS grid cell's height.
+        entry["future"] = future_snow.build(fc, r["lat"], r["lon"], r["tz"], fc["grid_elev_ft"],
+                                            "NWS grid height", r.get("snow_ratio"))
         resorts.append(entry)
 
     # Sort: most forecast snow on top. Resorts with no forecast go last (-1).
@@ -544,6 +549,9 @@ def build_zone(zone, stations, now):
         "quality": quality,
         "forecast": summarize_zone_forecast(fc),
         "chart": chart_data(base, fc, now),
+        # Models are adjusted to the base station's height, at its location.
+        "future": future_snow.build(fc, zone["forecast_point"]["lat"], zone["forecast_point"]["lon"],
+                                    config.TIMEZONE, base["elev_ft"], f'{base["name"]} station'),
         "season_est_in": average(stations, "season_est_in"),
         "density": density(zone_24h, average(stations, "swe_24h")),
         "temp_f": average(stations, "temp_f"),
@@ -588,6 +596,9 @@ if __name__ == "__main__":
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT.write_text(json.dumps(report, indent=2))
     print(f"Wrote {OUTPUT} ({OUTPUT.stat().st_size // 1024} KB)")
+    saved = future_snow.save_snapshot(report["zones"], SNAPSHOTS)
+    print(f"Saved today's forecast to {saved.relative_to(ROOT)}" if saved
+          else "Today's forecast snapshot already saved")
     for z in report["zones"]:
         print(f'  {z["name"]:<18} 24h {z["new_24h"]}"  7d {z["new_7d"]}"  '
               f'base {z["base"]["depth_in"]}" ({z["base"]["station"]})  '

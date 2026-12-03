@@ -94,10 +94,10 @@ WATCH_DAYS = 5
 WATCH_LIST = [
     {"id": "palisades", "name": "Palisades Tahoe", "region": "Tahoe, CA",
      "grid": "REV/27,94", "lat": 39.192, "lon": -120.25, "tz": "America/Los_Angeles",
-     "base_ft": 6200, "summit_ft": 9050},        # cell covers KT-22 / High Camp
+     "base_ft": 6200, "summit_ft": 9050, "snow_ratio": 10},   # cell covers KT-22 / High Camp
     {"id": "mammoth", "name": "Mammoth", "region": "Eastern Sierra, CA",
      "grid": "REV/57,17", "lat": 37.633, "lon": -119.033, "tz": "America/Los_Angeles",
-     "base_ft": 7953, "summit_ft": 11053},
+     "base_ft": 7953, "summit_ft": 11053, "snow_ratio": 10},
     {"id": "jackson", "name": "Jackson Hole", "region": "Wyoming",
      "grid": "RIW/39,144", "lat": 43.59, "lon": -110.855, "tz": "America/Denver",
      "base_ft": 6311, "summit_ft": 10450},       # next cell up is 9,669 ft (near summit)
@@ -119,3 +119,48 @@ CHART_SNOW_BIN_HOURS = 6    # snowfall bars: one bar per 6 hours (hourly bars ar
 # Long-range model snowfall on watch-list cards (Open-Meteo). Display only:
 # never sorted on, never alerted on. Days are counted with today = day 1.
 LONG_RANGE_DAYS = (4, 7)
+
+# --- Future-snow chart (zone details + watch-list cards) ----------------------
+# Daily NWS snowfall bars + a running total, with a shaded range showing what
+# several independent weather models (via Open-Meteo) predict.
+FUTURE_DAYS = 7               # today = day 1 (only the hours still to come)
+FUTURE_CONFIDENT_DAYS = 3     # days after this are drawn faded: lower confidence
+FUTURE_SUMMARY_DAYS = 3       # the one-line summary covers days 1-3
+
+# Open-Meteo model IDs: one per modeling center, so the range shows real
+# disagreement instead of the same model counted twice. All were checked to
+# return snowfall for Utah. Some stop early (UKMO ~6.5 days, ARPEGE ~4.5);
+# a model only counts toward days it fully covers.
+# Left out on purpose:
+#   ncep_nbm_conus  - a statistical blend of these same models; NWS starts
+#                     from it, so it would double-count the NWS bars
+#   ncep_hrrr_conus - only 48 hours (gfs_seamless already uses it up front)
+#   metno/knmi/dmi_seamless - European regional models; over Utah they
+#                     silently fall back to ECMWF (identical numbers)
+#   ncep_nam_conus, gfs_graphcast025, bom/kma/cma - no snowfall for Utah
+FUTURE_MODELS = {
+    "ecmwf_ifs":            "ECMWF",
+    "ecmwf_aifs025_single": "ECMWF AI",
+    "gfs_seamless":         "GFS",
+    "icon_seamless":        "ICON",
+    "gem_seamless":         "GEM",
+    "jma_seamless":         "JMA",
+    "ukmo_seamless":        "UKMO",
+    "meteofrance_seamless": "ARPEGE",
+}
+FUTURE_MIN_MODELS = 3         # fewer models than this for a day = no range drawn
+
+# Open-Meteo turns model precipitation into snowfall at a fixed ~7:1
+# (7" of snow per 1" of water). That's heavy, wet snow; Wasatch storms
+# average closer to 12:1 (about 8% water), so raw model snowfall reads about
+# 40% low next to NWS. Model snow is rescaled to this ratio. Set it to 7 to
+# see Open-Meteo's raw numbers. Watch-list resorts can override it with
+# "snow_ratio" (Sierra snow is wetter).
+FUTURE_SNOW_RATIO = 12
+OPENMETEO_RAW_RATIO = 7
+
+# "Models agree" when the lowest model total is at least half the highest
+# (10-16" agrees; 4-15" doesn't), or when all are within 3" of each other
+# (0-2" agrees: nobody expects much).
+AGREE_MIN_FRACTION = 0.5
+AGREE_WITHIN_IN = 3

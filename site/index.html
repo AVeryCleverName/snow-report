@@ -145,6 +145,26 @@
   .legend i { display: inline-block; width: 18px; height: 0; vertical-align: middle; margin-right: 5px; border-top: 2px solid var(--text); }
   .legend .lg-dash { border-top-style: dashed; }
   .legend .lg-bar { width: 8px; height: 10px; border: 0; background: var(--accent); }
+  /* Future-snow chart */
+  .fchart { width: 100%; height: auto; display: block; overflow: visible; }
+  .fchart .cl { font-size: 11px; fill: var(--muted); paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; }
+  .fchart .endtxt { fill: var(--text); font-weight: 600; }
+  .fchart .grid { stroke: var(--line); stroke-width: 1; }
+  .fchart .lowconf { fill: var(--line); opacity: .45; }
+  .fchart .band { fill: var(--muted); opacity: .22; }
+  .fchart .bar { fill: var(--accent); }
+  .fchart .later { opacity: .45; }
+  .fchart .cum { fill: none; stroke: var(--text); stroke-width: 2; stroke-linejoin: round; }
+  .fchart .dashed { stroke-dasharray: 5 4; }
+  .fchart .dot { fill: var(--text); stroke: var(--card); stroke-width: 2; }
+  .fchart .hit { fill: transparent; cursor: pointer; outline: none; }
+  .fchart .hit.sel, .fchart .hit:focus-visible { fill: var(--accent); fill-opacity: .08; }
+  .legend .lg-band { width: 14px; height: 10px; border: 0; background: var(--muted); opacity: .4; }
+  .legend .lg-fbar { width: 8px; height: 10px; border: 0; background: var(--accent); }
+  .fsum { margin: 0 0 4px; }
+  .fsum b { font-size: 16px; }
+  .fread { min-height: 2.8em; font-size: 13px; margin: 0 0 6px; }
+
   /* Stale-data banner: shown when data.json hasn't been regenerated in 3+ hours */
   .banner {
     margin: 12px 0 0; padding: 10px 14px; border-radius: 10px;
@@ -360,6 +380,125 @@ function tempChart(z) {
     </div>`;
 }
 
+// ---- Future-snow chart (plain SVG) ----
+// Daily NWS snowfall bars, the NWS running total (line), and the min–max
+// range of several weather models' running totals (gray band). Days after
+// confident_days sit on a light background and are drawn faded.
+const FUTURE = {};       // chart data by id, for the tap-a-day readout
+const shortDay = (date, i) => i === 0 ? "Today"
+  : new Date(date + "T12:00").toLocaleDateString([], { weekday: "short" });
+const range = (lo, hi) => Math.round(lo) === Math.round(hi) ? snowAmt(hi) : `${Math.round(lo)}–${snowAmt(hi)}`;
+
+function futureSummary(f) {
+  const s = f.summary;
+  const through = new Date(s.through + "T12:00").toLocaleDateString([], { weekday: "short" });
+  const nws = s.nws_in == null ? "" : ` · NWS ${snowAmt(s.nws_in)}`;
+  if (s.lo_in == null)
+    return `<p class="fsum"><b>Next ${s.days} days: ${s.nws_in == null ? "–" : "NWS " + snowAmt(s.nws_in)}</b>
+      <span class="meta">(model range unavailable)</span></p>`;
+  return `<p class="fsum"><b>Next ${s.days} days: ${range(s.lo_in, s.hi_in)}</b>
+    <span class="meta">(${s.agree ? "models agree" : "models disagree"})${nws} · through ${through}</span></p>`;
+}
+
+function futureSection(f, id, compact) {
+  const names = f ? Object.values(f.model_names) : [];
+  // Nothing to draw if both NWS and every model are unavailable.
+  if (!f || (!names.length && f.nws_in.every(v => v == null))) return "";
+  FUTURE[id] = f;
+  const n = f.dates.length, conf = f.confident_days;
+  const W = 340, L = 30, R = 34, T = 34, B = 150;       // plot: x L..W-R, y T..B (label strip above T)
+  const cw = (W - L - R) / n;                          // one column per day
+  const xb = i => L + i * cw;                          // x of the boundary before day i
+
+  // One inch axis for everything (bars and totals are both inches of snow).
+  const all = [...f.nws_in, ...f.nws_cum, ...f.model_hi_cum].filter(v => v != null);
+  const top = Math.max(4, ...all);
+  const step = top <= 8 ? 2 : top <= 20 ? 5 : top <= 40 ? 10 : 20;
+  const ymax = Math.ceil(top / step) * step;
+  const y = v => B - v / ymax * (B - T);
+
+  let s = "";
+  // Lower-confidence days: light background + label.
+  // The label sits in a strip above the plot, so no line or band can cover it.
+  s += `<rect x="${xb(conf)}" y="${T - 20}" width="${xb(n) - xb(conf)}" height="${B - T + 20}" class="lowconf"/>`;
+  s += `<text x="${(xb(conf) + xb(n)) / 2}" y="${T - 7}" class="cl" text-anchor="middle">days ${conf + 1}–${n}: lower confidence</text>`;
+  for (let v = 0; v <= ymax; v += step) {
+    s += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="grid"/>`;
+    s += `<text x="${L - 4}" y="${y(v) + 4}" class="cl" text-anchor="end">${v}"</text>`;
+  }
+
+  // Model range band, from 0 at "now" through each day's end, while enough models report.
+  const upper = [[xb(0), 0]], lower = [[xb(0), 0]];
+  f.model_lo_cum.forEach((lo, i) => {
+    if (lo == null || upper.length !== i + 1) return;  // stop at the first gap
+    upper.push([xb(i + 1), f.model_hi_cum[i]]); lower.push([xb(i + 1), lo]);
+  });
+  if (upper.length > 1) {
+    const pts = [...upper, ...lower.reverse()].map(([px, v]) => `${px.toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+    s += `<polygon points="${pts}" class="band"/>`;
+  }
+
+  // Daily NWS bars, rounded only at the top (the data end).
+  const bw = Math.min(16, cw - 6);
+  f.nws_in.forEach((v, i) => {
+    if (v == null || v < 0.1) return;
+    const x0 = xb(i) + (cw - bw) / 2, h = B - y(v), r = Math.min(4, h, bw / 2);
+    s += `<path d="M${x0},${B} V${B - h + r} Q${x0},${B - h} ${x0 + r},${B - h} H${x0 + bw - r}
+      Q${x0 + bw},${B - h} ${x0 + bw},${B - h + r} V${B} Z" class="bar ${i >= conf ? "later" : ""}"/>`;
+  });
+
+  // NWS running total: solid through the confident days, dashed after.
+  const cum = [[0, 0], ...f.nws_cum.map((v, i) => [i + 1, v])];
+  const last = cum.reduce((k, p, i) => p[1] != null ? i : k, 0);
+  const seg = (a, b) => cum.slice(a, b + 1).filter(p => p[1] != null)
+    .map(([i, v], j) => (j ? "L" : "M") + xb(i).toFixed(1) + "," + y(v).toFixed(1)).join(" ");
+  if (last > 0) {
+    s += `<path d="${seg(0, Math.min(conf, last))}" class="cum"/>`;
+    if (last > conf) s += `<path d="${seg(conf, last)}" class="cum dashed"/>`;
+    const [li, lv] = cum[last];
+    s += `<circle cx="${xb(li)}" cy="${y(lv)}" r="4" class="dot"/>`;
+    s += `<text x="${xb(li) + 6}" y="${y(lv) + 4}" class="cl endtxt">${snowAmt(lv)}</text>`;
+  }
+
+  // Day labels, plus a full-height tap target per day.
+  f.dates.forEach((d, i) => {
+    s += `<text x="${xb(i) + cw / 2}" y="${B + 15}" class="cl" text-anchor="middle">${shortDay(d, i)}</text>`;
+    s += `<rect x="${xb(i)}" y="${T}" width="${cw}" height="${B - T + 20}" class="hit"
+      data-fid="${id}" data-day="${i}" tabindex="0" role="button" aria-label="${shortDay(d, i)} details"/>`;
+  });
+
+  return `${compact ? "" : "<h3>Future snow</h3>"}
+    ${futureSummary(f)}
+    <svg class="fchart" viewBox="0 ${T - 22} ${W} ${B - T + 44}" role="img"
+      aria-label="Forecast snow, next ${n} days: NWS total ${snowAmt(f.nws_cum[last - 1])}">${s}</svg>
+    <div class="legend">
+      <span><i class="lg-fbar"></i>NWS daily</span>
+      <span><i></i>NWS running total</span>
+      ${names.length ? `<span><i class="lg-band"></i>range of ${names.length} models</span>` : ""}
+    </div>
+    <p class="fread meta" id="fread-${id}">Tap a day for its numbers.</p>
+    <p class="para meta">${names.length ? `Models: ${names.join(", ")} (via Open-Meteo), adjusted to ${f.place} ${feet(f.elev_ft)},
+      snow at ${f.ratio}:1.` : "Model forecasts unavailable right now."}${f.nws_grid_elev_ft && f.nws_grid_elev_ft !== f.elev_ft ? ` NWS grid ${feet(f.nws_grid_elev_ft)}.` : ""} Today = rest of today.</p>`;
+}
+
+// Tap (or keyboard-focus) a day column to read its numbers.
+function showFutureDay(el) {
+  const f = FUTURE[el.dataset.fid], i = +el.dataset.day;
+  el.closest("svg").querySelectorAll(".hit").forEach(h => h.classList.toggle("sel", h === el));
+  const day = new Date(f.dates[i] + "T12:00").toLocaleDateString([], { weekday: "long", month: "numeric", day: "numeric" });
+  const vals = Object.values(f.models).map(d => d[i]).filter(v => v != null);
+  const models = vals.length ? `models ${range(Math.min(...vals), Math.max(...vals))} (${vals.length})` : "no model data";
+  const total = f.model_lo_cum[i] != null ? ` · models ${range(f.model_lo_cum[i], f.model_hi_cum[i])}` : "";
+  document.getElementById("fread-" + el.dataset.fid).innerHTML =
+    `<b>${day}${i >= f.confident_days ? " (lower confidence)" : ""}</b><br>
+     That day: NWS ${snowAmt(f.nws_in[i])} · ${models}<br>
+     Total so far: NWS ${snowAmt(f.nws_cum[i])}${total}`;
+}
+["click", "focusin"].forEach(type => document.addEventListener(type, e => {
+  const el = e.target.closest && e.target.closest(".hit[data-fid]");
+  if (el) showFutureDay(el);
+}));
+
 // ---- Watch list tab ----
 function renderWatch() {
   const list = data.watch || [];
@@ -391,6 +530,7 @@ function renderWatch() {
       <p class="para">${chip(o.label, true)}${o.sunny ? ' <span class="meta">☀ sunny: south slopes may crust</span>' : ""}</p>
       <p class="para meta">${note} · ${o.cloud_pct == null ? "–" : o.cloud_pct + "%"} daytime clouds</p>
       <p class="para meta">NWS grid ${feet(f.grid_elev_ft)} · mid-mountain (base ${feet(r.base_ft)} → summit ${feet(r.summit_ft)})</p>
+      ${futureSection(r.future, "w-" + r.id, true)}
       ${longRange(r.long_range)}
       ${h.suspect_hours > 0 ? `<p class="para warn" style="font-size:12px">⚠ NWS snowfall may be incomplete past day 3
          (${h.suspect_hours} cold, wet hours forecast with 0 snow)</p>` : ""}
@@ -473,6 +613,7 @@ function render() {
       <div class="body">
         ${qualitySection(z)}
         ${tempChart(z)}
+        ${futureSection(z.future, z.id)}
         ${forecastSection(z)}
         <h3>Snowpack</h3>
         ${sparkline(z.spark)}

@@ -56,7 +56,8 @@ jobs:
           fi
           python scripts/alerts.py
       - name: Save alert state
-        # Commit state/ only if something in it changed.
+        # Commit state/ only if something in it changed: alert memory, or the
+        # day's forecast snapshot (state/forecasts/, written once per day).
         # (Pushes made with the Action's built-in token don't trigger
         # another workflow run, so this can't loop.)
         #
@@ -73,7 +74,7 @@ jobs:
           else
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -m "Update state (alerts or monthly keepalive)"
+            git commit -m "Update state (alerts, forecast snapshot, or keepalive)"
             git pull --rebase && git push
           fi
       - uses: actions/upload-pages-artifact@v3  # bundle the site/ folder

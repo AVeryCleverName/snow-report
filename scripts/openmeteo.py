@@ -37,3 +37,32 @@ def daily_snowfall(lat, lon, tz, elev_ft=None, days=8):
     # zip walks two lists side by side: (date0, snow0), (date1, snow1), ...
     return [{"date": d, "snow_in": None if s is None else round(s, 1)}
             for d, s in zip(daily["time"], daily["snowfall_sum"])]
+
+
+def hourly_snowfall_by_model(lat, lon, tz, models, elev_ft=None, days=8):
+    """Hourly snowfall from several models in one request.
+
+    Returns {"gfs_seamless": [("2026-12-03T14:00", 0.2), ...], ...}.
+    Times are local (in `tz`), and each value is the snow that fell in the
+    hour *ending* at that time. None means the model has no data for that
+    hour (it doesn't reach that far out).
+
+    With several models, Open-Meteo names each series after its model:
+    "snowfall_gfs_seamless", "snowfall_ecmwf_ifs", ...
+    """
+    params = {
+        "latitude": lat,
+        "longitude": lon,
+        "hourly": "snowfall",
+        "models": ",".join(models),
+        "timezone": tz,
+        "forecast_days": days,
+        "precipitation_unit": "inch",
+    }
+    if elev_ft:
+        params["elevation"] = round(elev_ft * FT_TO_M)
+    url = URL + "?" + urllib.parse.urlencode(params)
+    with urllib.request.urlopen(url, timeout=60) as response:
+        hourly = json.load(response)["hourly"]
+    return {m: list(zip(hourly["time"], hourly.get(f"snowfall_{m}", [])))
+            for m in models}
