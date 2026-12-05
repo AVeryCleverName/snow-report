@@ -1,0 +1,566 @@
+{
+  "saved_at": "2026-12-05T07:00:34.567913+00:00",
+  "zones": {
+    "lcc": {
+      "name": "Little Cottonwood",
+      "place": "Snowbird station",
+      "elev_ft": 9170,
+      "nws_grid_elev_ft": 9298,
+      "counted_from": "2026-12-05T07:00:33.649116+00:00",
+      "snow_ratio": 12,
+      "summary": {
+        "nws_in": 5.6,
+        "lo_in": 2.8,
+        "hi_in": 6.3,
+        "models": 8,
+        "agree": false,
+        "hours": 72,
+        "through": "2026-12-08T07:00:33.649116+00:00"
+      },
+      "days": [
+        {
+          "date": "2026-12-05",
+          "nws_snow_in": 5.6,
+          "model_snow_in": {
+            "ECMWF": 4.7,
+            "ECMWF AI": 4.7,
+            "GFS": 3.7,
+            "ICON": 6.0,
+            "GEM": 2.8,
+            "JMA": 3.1,
+            "UKMO": 3.6,
+            "ARPEGE": 5.5
+          },
+          "model_water_in": {
+            "ECMWF": 0.39,
+            "ECMWF AI": 0.39,
+            "GFS": 0.31,
+            "ICON": 0.5,
+            "GEM": 0.23,
+            "JMA": 0.26,
+            "UKMO": 0.3,
+            "ARPEGE": 0.46
+          }
+        },
+        {
+          "date": "2026-12-06",
+          "nws_snow_in": 0.0,
+          "model_snow_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.0,
+            "ICON": 0.0,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": 0.0
+          },
+          "model_water_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.0,
+            "ICON": 0.0,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": 0.0
+          }
+        },
+        {
+          "date": "2026-12-07",
+          "nws_snow_in": 0.0,
+          "model_snow_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.3,
+            "ICON": 0.1,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": 0.0
+          },
+          "model_water_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.02,
+            "ICON": 0.01,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": 0.0
+          }
+        },
+        {
+          "date": "2026-12-08",
+          "nws_snow_in": 0.0,
+          "model_snow_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.2,
+            "ICON": 1.3,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": null
+          },
+          "model_water_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.02,
+            "ICON": 0.11,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": null
+          }
+        },
+        {
+          "date": "2026-12-09",
+          "nws_snow_in": 0.0,
+          "model_snow_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.5,
+            "ICON": 2.8,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 1.0,
+            "ARPEGE": null
+          },
+          "model_water_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.04,
+            "ICON": 0.23,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.08,
+            "ARPEGE": null
+          }
+        },
+        {
+          "date": "2026-12-10",
+          "nws_snow_in": 0.0,
+          "model_snow_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.0,
+            "ICON": 0.0,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": null
+          },
+          "model_water_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.0,
+            "ICON": 0.0,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": null
+          }
+        },
+        {
+          "date": "2026-12-11",
+          "nws_snow_in": 0.8,
+          "model_snow_in": {
+            "ECMWF": 1.1,
+            "ECMWF AI": 1.0,
+            "GFS": 5.3,
+            "ICON": 5.2,
+            "GEM": 0.0,
+            "JMA": 4.1,
+            "UKMO": null,
+            "ARPEGE": null
+          },
+          "model_water_in": {
+            "ECMWF": 0.09,
+            "ECMWF AI": 0.08,
+            "GFS": 0.44,
+            "ICON": 0.43,
+            "GEM": 0.0,
+            "JMA": 0.34,
+            "UKMO": null,
+            "ARPEGE": null
+          }
+        }
+      ]
+    },
+    "bcc": {
+      "name": "Big Cottonwood",
+      "place": "Brighton station",
+      "elev_ft": 8790,
+      "nws_grid_elev_ft": 8757,
+      "counted_from": "2026-12-05T07:00:33.798612+00:00",
+      "snow_ratio": 12,
+      "summary": {
+        "nws_in": 4.7,
+        "lo_in": 2.1,
+        "hi_in": 6.3,
+        "models": 8,
+        "agree": false,
+        "hours": 72,
+        "through": "2026-12-08T07:00:33.798612+00:00"
+      },
+      "days": [
+        {
+          "date": "2026-12-05",
+          "nws_snow_in": 4.6,
+          "model_snow_in": {
+            "ECMWF": 4.7,
+            "ECMWF AI": 4.7,
+            "GFS": 2.0,
+            "ICON": 6.0,
+            "GEM": 2.8,
+            "JMA": 3.1,
+            "UKMO": 3.6,
+            "ARPEGE": 2.7
+          },
+          "model_water_in": {
+            "ECMWF": 0.39,
+            "ECMWF AI": 0.39,
+            "GFS": 0.17,
+            "ICON": 0.5,
+            "GEM": 0.23,
+            "JMA": 0.26,
+            "UKMO": 0.3,
+            "ARPEGE": 0.23
+          }
+        },
+        {
+          "date": "2026-12-06",
+          "nws_snow_in": 0.1,
+          "model_snow_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.0,
+            "ICON": 0.0,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": 0.0
+          },
+          "model_water_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.0,
+            "ICON": 0.0,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": 0.0
+          }
+        },
+        {
+          "date": "2026-12-07",
+          "nws_snow_in": 0.0,
+          "model_snow_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.1,
+            "ICON": 0.1,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": 0.0
+          },
+          "model_water_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.01,
+            "ICON": 0.01,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": 0.0
+          }
+        },
+        {
+          "date": "2026-12-08",
+          "nws_snow_in": 0.0,
+          "model_snow_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.0,
+            "ICON": 1.3,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": null
+          },
+          "model_water_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.0,
+            "ICON": 0.11,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": null
+          }
+        },
+        {
+          "date": "2026-12-09",
+          "nws_snow_in": 0.0,
+          "model_snow_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.0,
+            "ICON": 2.8,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 1.0,
+            "ARPEGE": null
+          },
+          "model_water_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.0,
+            "ICON": 0.23,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.08,
+            "ARPEGE": null
+          }
+        },
+        {
+          "date": "2026-12-10",
+          "nws_snow_in": 0.0,
+          "model_snow_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.0,
+            "ICON": 0.0,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": null
+          },
+          "model_water_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.0,
+            "ICON": 0.0,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": null
+          }
+        },
+        {
+          "date": "2026-12-11",
+          "nws_snow_in": 3.1,
+          "model_snow_in": {
+            "ECMWF": 1.1,
+            "ECMWF AI": 1.3,
+            "GFS": 2.8,
+            "ICON": 5.2,
+            "GEM": 2.4,
+            "JMA": 4.1,
+            "UKMO": null,
+            "ARPEGE": null
+          },
+          "model_water_in": {
+            "ECMWF": 0.09,
+            "ECMWF AI": 0.11,
+            "GFS": 0.23,
+            "ICON": 0.43,
+            "GEM": 0.2,
+            "JMA": 0.34,
+            "UKMO": null,
+            "ARPEGE": null
+          }
+        }
+      ]
+    },
+    "pc": {
+      "name": "Park City",
+      "place": "Thaynes Canyon station",
+      "elev_ft": 9260,
+      "nws_grid_elev_ft": 8999,
+      "counted_from": "2026-12-05T07:00:34.012154+00:00",
+      "snow_ratio": 12,
+      "summary": {
+        "nws_in": 2.9,
+        "lo_in": 2.2,
+        "hi_in": 6.3,
+        "models": 8,
+        "agree": false,
+        "hours": 72,
+        "through": "2026-12-08T07:00:34.012154+00:00"
+      },
+      "days": [
+        {
+          "date": "2026-12-05",
+          "nws_snow_in": 2.9,
+          "model_snow_in": {
+            "ECMWF": 4.7,
+            "ECMWF AI": 4.7,
+            "GFS": 2.0,
+            "ICON": 6.0,
+            "GEM": 2.8,
+            "JMA": 3.1,
+            "UKMO": 3.6,
+            "ARPEGE": 2.7
+          },
+          "model_water_in": {
+            "ECMWF": 0.39,
+            "ECMWF AI": 0.39,
+            "GFS": 0.17,
+            "ICON": 0.5,
+            "GEM": 0.23,
+            "JMA": 0.26,
+            "UKMO": 0.3,
+            "ARPEGE": 0.23
+          }
+        },
+        {
+          "date": "2026-12-06",
+          "nws_snow_in": 0.0,
+          "model_snow_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.0,
+            "ICON": 0.0,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": 0.0
+          },
+          "model_water_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.0,
+            "ICON": 0.0,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": 0.0
+          }
+        },
+        {
+          "date": "2026-12-07",
+          "nws_snow_in": 0.0,
+          "model_snow_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.1,
+            "ICON": 0.1,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": 0.0
+          },
+          "model_water_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.01,
+            "ICON": 0.01,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": 0.0
+          }
+        },
+        {
+          "date": "2026-12-08",
+          "nws_snow_in": 0.0,
+          "model_snow_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.0,
+            "ICON": 1.3,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": null
+          },
+          "model_water_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.0,
+            "ICON": 0.11,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": null
+          }
+        },
+        {
+          "date": "2026-12-09",
+          "nws_snow_in": 0.0,
+          "model_snow_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.0,
+            "ICON": 2.8,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 1.0,
+            "ARPEGE": null
+          },
+          "model_water_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.0,
+            "ICON": 0.23,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.08,
+            "ARPEGE": null
+          }
+        },
+        {
+          "date": "2026-12-10",
+          "nws_snow_in": 0.0,
+          "model_snow_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.0,
+            "ICON": 0.0,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": null
+          },
+          "model_water_in": {
+            "ECMWF": 0.0,
+            "ECMWF AI": 0.0,
+            "GFS": 0.0,
+            "ICON": 0.0,
+            "GEM": 0.0,
+            "JMA": 0.0,
+            "UKMO": 0.0,
+            "ARPEGE": null
+          }
+        },
+        {
+          "date": "2026-12-11",
+          "nws_snow_in": 0.8,
+          "model_snow_in": {
+            "ECMWF": 1.1,
+            "ECMWF AI": 1.3,
+            "GFS": 2.8,
+            "ICON": 5.2,
+            "GEM": 2.4,
+            "JMA": 4.1,
+            "UKMO": null,
+            "ARPEGE": null
+          },
+          "model_water_in": {
+            "ECMWF": 0.09,
+            "ECMWF AI": 0.11,
+            "GFS": 0.23,
+            "ICON": 0.43,
+            "GEM": 0.2,
+            "JMA": 0.34,
+            "UKMO": null,
+            "ARPEGE": null
+          }
+        }
+      ]
+    }
+  }
+}
