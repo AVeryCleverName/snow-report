@@ -78,8 +78,8 @@ def send_ntfy(title, message, tags, priority):
         return False
 
 
-def send_email(subject, body):
-    """Send through Gmail's SMTP server.
+def send_email(subject, body, to=None):
+    """Send through Gmail's SMTP server, to `to` or, if not given, ALERT_EMAIL.
 
     Gmail won't accept your normal password from a script; it needs an "app
     password" (a separate 16-character password just for this). Port 465
@@ -87,7 +87,7 @@ def send_email(subject, body):
     """
     user = os.environ.get("GMAIL_USER", "").strip()
     password = os.environ.get("GMAIL_APP_PASSWORD", "").replace(" ", "")  # Google shows it with spaces
-    to = os.environ.get("ALERT_EMAIL", "").strip()
+    to = (to if to is not None else os.environ.get("ALERT_EMAIL", "")).strip()
     if not (user and password and to):
         return None
     msg = EmailMessage()

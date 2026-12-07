@@ -24,7 +24,13 @@ succeeded, that's the site/data.json it just wrote. If it crashed, nothing
 new gets deployed, so it's the live site's data.json. (The workflow passes
 the fetch step's result in FETCH_OUTCOME.)
 
-Email only (GMAIL_USER, GMAIL_APP_PASSWORD, ALERT_EMAIL), never ntfy.
+Email only, never ntfy, and only to ADMIN_EMAIL (the site's admin), not to
+the storm-alert list in ALERT_EMAIL. Sent with the same Gmail login
+(GMAIL_USER, GMAIL_APP_PASSWORD). If ADMIN_EMAIL isn't set, nothing is sent.
+
+TEST MODE: HEALTH_TEST=1 treats any data as stale (thresholds of 0), so a
+forced-failure run sends real "stale" emails; the next normal run then
+sends "fresh again". Used once to check the whole path end to end.
 """
 
 import json
@@ -62,6 +68,14 @@ def age_text(minutes):
     return f"{hours} h {mins} min" if hours else f"{mins} min"
 
 
+def email_admin(subject, body):
+    """Email ADMIN_EMAIL. True/False like send_email, None if not set up."""
+    admin = os.environ.get("ADMIN_EMAIL", "").strip()
+    if not admin:
+        return None
+    return send_email(subject, body, to=admin)
+
+
 def check(name, label, generated, limit_min, state, now):
     """Update one check's entry in state (a dict), emailing if it changed.
 
@@ -81,7 +95,7 @@ def check(name, label, generated, limit_min, state, now):
 
     if stale and not entry:
         since = when.strftime("%b %-d %H:%M UTC") if when else "unknown"
-        sent = send_email(
+        sent = email_admin(
             f"⚠️ Snow report: {label} is stale",
             f"The page's {label} is {shown}. Last update: {since}.\n\n"
             f"Check the latest run: https://github.com/{os.environ.get('GITHUB_REPOSITORY', '')}/actions\n"
@@ -90,18 +104,18 @@ def check(name, label, generated, limit_min, state, now):
         if sent:
             state[name] = {"alerted_at": now.isoformat(), "last_good": generated}
         elif sent is None:
-            print("  email isn't set up (GMAIL_* / ALERT_EMAIL secrets)")
+            print("  email isn't set up (GMAIL_* / ADMIN_EMAIL secrets)")
     elif not stale and entry:
         last = entry.get("last_good")
         gap = age_text((when - datetime.fromisoformat(last)).total_seconds() / 60) if last else "unknown"
-        sent = send_email(
+        sent = email_admin(
             f"✅ Snow report: {label} is fresh again",
             f"The page's {label} updated {age_text(age)} ago. "
             f"It had gone {gap} without updating.\n\nPage: {config.SITE_URL}\n")
         if sent:
             del state[name]
         elif sent is None:
-            print("  email isn't set up (GMAIL_* / ALERT_EMAIL secrets)")
+            print("  email isn't set up (GMAIL_* / ADMIN_EMAIL secrets)")
 
 
 def main():
@@ -112,10 +126,13 @@ def main():
     state = json.loads(STATE.read_text()) if STATE.exists() else {}
     new_state = dict(state)
     now = datetime.now(timezone.utc)
+    test = os.environ.get("HEALTH_TEST") == "1"
+    if test:
+        print("TEST MODE: treating all data as stale")
     check("snow", "snow data", report.get("generated"),
-          config.SNOW_STALE_HOURS * 60, new_state, now)
+          0 if test else config.SNOW_STALE_HOURS * 60, new_state, now)
     check("roads", "road status", (report.get("roads") or {}).get("generated"),
-          config.ROAD_STALE_MINUTES, new_state, now)
+          0 if test else config.ROAD_STALE_MINUTES, new_state, now)
     if new_state != state:
         STATE.parent.mkdir(exist_ok=True)
         STATE.write_text(json.dumps(new_state, indent=2) + "\n")
