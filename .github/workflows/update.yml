@@ -41,11 +41,6 @@ on:
         description: "What started this run (shown in the run title)"
         type: string
         default: "manual"
-      test_stale:
-        # TEMPORARY: remove after the one end-to-end test of the stale emails.
-        description: "TEST: force the fetch to fail and send stale-data emails"
-        type: boolean
-        default: false
   push:
     branches: [main]   # also run whenever you push new code
 
@@ -78,12 +73,7 @@ jobs:
           # Scheduled and cron-job.org runs reuse the live site's weather
           # while it's recent. (format() turns true/"true" alike into "true".)
           WEATHER_REFRESH: "${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && format('{0}', inputs.refresh_weather) != 'false')) && '1' || '' }}"
-        run: |
-          if [ "${{ inputs.test_stale }}" = "true" ]; then   # TEMPORARY test switch
-            echo "::error::Forced failure (test_stale) to test the stale-data emails"
-            exit 1
-          fi
-          python scripts/fetch_snow.py     # writes site/data.json
+        run: python scripts/fetch_snow.py     # writes site/data.json
       - name: Send alerts
         env:
           # Secrets are injected as environment variables and masked in logs.
@@ -106,7 +96,6 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           FETCH_OUTCOME: ${{ steps.fetch.outcome }}
-          HEALTH_TEST: "${{ inputs.test_stale && '1' || '' }}"   # TEMPORARY test switch
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           # The admin only, not the storm-alert list (ALERT_EMAIL).

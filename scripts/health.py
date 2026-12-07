@@ -27,10 +27,6 @@ the fetch step's result in FETCH_OUTCOME.)
 Email only, never ntfy, and only to ADMIN_EMAIL (the site's admin), not to
 the storm-alert list in ALERT_EMAIL. Sent with the same Gmail login
 (GMAIL_USER, GMAIL_APP_PASSWORD). If ADMIN_EMAIL isn't set, nothing is sent.
-
-TEST MODE: HEALTH_TEST=1 treats any data as stale (thresholds of 0), so a
-forced-failure run sends real "stale" emails; the next normal run then
-sends "fresh again". Used once to check the whole path end to end.
 """
 
 import json
@@ -126,13 +122,10 @@ def main():
     state = json.loads(STATE.read_text()) if STATE.exists() else {}
     new_state = dict(state)
     now = datetime.now(timezone.utc)
-    test = os.environ.get("HEALTH_TEST") == "1"
-    if test:
-        print("TEST MODE: treating all data as stale")
     check("snow", "snow data", report.get("generated"),
-          0 if test else config.SNOW_STALE_HOURS * 60, new_state, now)
+          config.SNOW_STALE_HOURS * 60, new_state, now)
     check("roads", "road status", (report.get("roads") or {}).get("generated"),
-          0 if test else config.ROAD_STALE_MINUTES, new_state, now)
+          config.ROAD_STALE_MINUTES, new_state, now)
     if new_state != state:
         STATE.parent.mkdir(exist_ok=True)
         STATE.write_text(json.dumps(new_state, indent=2) + "\n")
