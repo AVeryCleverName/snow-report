@@ -13,6 +13,8 @@ import json                      # convert between JSON text and Python dicts/li
 import math                      # for floor()
 import os                        # read environment variables
 import statistics                # for median()
+import time                      # sleep() between retries
+import urllib.error              # the errors urllib raises (HTTPError, URLError)
 import urllib.parse              # build safe URLs (escapes spaces, commas, etc.)
 import urllib.request            # make HTTP requests (download data)
 from datetime import datetime, timedelta, timezone
@@ -48,12 +50,29 @@ def season_start(now):
     return datetime(year, 10, 1, tzinfo=MST)
 
 
-def get_json(params):
-    """Call the AWDB API with the given query parameters and return parsed JSON."""
+def get_json(params, attempts=3):
+    """Call the AWDB API with the given query parameters and return parsed JSON.
+
+    AWDB has frequent short outages (504 Gateway Time-out, 502, 500, or no
+    answer at all), so a failed call is tried up to `attempts` times, waiting
+    a little longer each time. A 4xx error (a bad request) is never retried:
+    trying again wouldn't change the answer.
+    """
     url = AWDB_URL + "?" + urllib.parse.urlencode(params)
-    # "with" automatically closes the connection when the block finishes.
-    with urllib.request.urlopen(url, timeout=120) as response:
-        return json.load(response)
+    for attempt in range(1, attempts + 1):
+        try:
+            # "with" automatically closes the connection when the block finishes.
+            with urllib.request.urlopen(url, timeout=60) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as err:
+            if err.code < 500 or attempt == attempts:
+                raise
+            print(f"  AWDB: HTTP {err.code}, retrying (attempt {attempt} of {attempts})")
+        except (urllib.error.URLError, TimeoutError) as err:
+            if attempt == attempts:
+                raise
+            print(f"  AWDB: {err}, retrying (attempt {attempt} of {attempts})")
+        time.sleep(10 * attempt)       # wait 10s, then 20s
 
 
 def fetch_hourly(triplets, since, now):
@@ -641,11 +660,26 @@ if __name__ == "__main__":
         report = live
     else:
         print("Weather: fetching SNOTEL, NWS and Open-Meteo")
-        report = build_report()
-        report["version"] = DATA_VERSION
-        saved = future_snow.save_snapshot(report["zones"], SNAPSHOTS)
-        print(f"Saved today's forecast to {saved.relative_to(ROOT)}" if saved
-              else "Today's forecast snapshot already saved")
+        try:
+            report = build_report()
+        except OSError as err:
+            # A network failure (SNOTEL down even after retries). Rather than
+            # failing the whole run, which would also stop road status and
+            # alerts from updating, keep the live site's weather. Its
+            # "generated" time stays old, so the page's stale-data banner
+            # still appears if this goes on for hours. If there's no usable
+            # live copy, there's nothing to fall back to, so fail as before.
+            # (Only network errors: a bug in the code still fails the run.)
+            if not live or live.get("version") != DATA_VERSION or "generated" not in live:
+                raise
+            print(f"::warning::Weather fetch failed ({err}); keeping the live site's weather "
+                  f"from {weather_age_min(live):.0f} min ago")
+            report = live
+        else:
+            report["version"] = DATA_VERSION
+            saved = future_snow.save_snapshot(report["zones"], SNAPSHOTS)
+            print(f"Saved today's forecast to {saved.relative_to(ROOT)}" if saved
+                  else "Today's forecast snapshot already saved")
 
     # Roads: every run. If UDOT fails, roads.build keeps the live copy (marked stale).
     if roads.udot.key() or os.environ.get("UDOT_FIXTURES"):
