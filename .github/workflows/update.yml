@@ -65,6 +65,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Fetch snow data and road status
+        id: fetch                   # so the freshness check can see if this step failed
         env:
           UDOT_API_KEY: ${{ secrets.UDOT_API_KEY }}
           # Pushes always fetch fresh weather, so new code never reuses data
@@ -87,9 +88,24 @@ jobs:
             python scripts/alerts.py --test || echo "::warning::Test notification failed on at least one channel; see the Send alerts log"
           fi
           python scripts/alerts.py
+      - name: Check data freshness
+        # Emails once when the page's snow data is 3+ hours old or road status
+        # is 30+ minutes old, and once more when it's fresh again (see
+        # scripts/health.py). "!cancelled()" runs this step even if an earlier
+        # step failed, since that's exactly when the data goes stale.
+        if: ${{ !cancelled() }}
+        env:
+          FETCH_OUTCOME: ${{ steps.fetch.outcome }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+        run: python scripts/health.py
       - name: Save alert state
+        # Also runs after a failed step, so the freshness check's memory
+        # (state/health.json) is saved and the stale email isn't re-sent.
+        if: ${{ !cancelled() }}
         # Commit state/ only if something in it changed: alert memory
-        # (storms, road closures), or the day's forecast snapshot
+        # (storms, road closures, stale data), or the day's forecast snapshot
         # (state/forecasts/, written once per day).
         # (Pushes made with the Action's built-in token don't trigger
         # another workflow run, so this can't loop.)

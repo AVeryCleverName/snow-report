@@ -211,6 +211,12 @@ ROADS = {
 ROAD_CLOSURE_EMAIL = True
 ROAD_CLOSURE_ROADS = ["sr210", "sr190"]
 
+# Stale-data emails (scripts/health.py): one email when the page's data is
+# older than this, one more when it's fresh again. SNOW_STALE_HOURS matches
+# STALE_HOURS in site/index.html, which shows the page's stale banner.
+SNOW_STALE_HOURS = 3
+ROAD_STALE_MINUTES = 30
+
 # --- Update schedule --------------------------------------------------------
 # The workflow runs every 10 minutes in winter, but SNOTEL is hourly and the
 # forecasts change slowly, so weather (SNOTEL, NWS, Open-Meteo) is fetched
