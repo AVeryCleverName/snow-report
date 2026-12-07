@@ -39,7 +39,7 @@ SNAPSHOTS = ROOT / "state" / "forecasts"   # one saved forecast per day
 
 # Bump this whenever the weather part of data.json changes shape, so a run
 # never reuses an old-format copy from the live site.
-DATA_VERSION = 3
+DATA_VERSION = 4
 
 
 # --- Step 1: download ----------------------------------------------------------
@@ -494,8 +494,12 @@ def sparkline(stations, step_hours=3):
     # when one station drops out.
     full = [t for t in times if len(by_time[t]) == len(stations)] or times
     avg = smooth([sum(by_time[t]) / len(by_time[t]) for t in full])
-    points = [round(v, 1) for i, v in enumerate(avg) if i % step_hours == 0]
-    return {"start": full[0].isoformat(), "step_hours": step_hours, "depth_in": points}
+    keep = range(0, len(full), step_hours)
+    # Each point's real time, for the page's readout. Counting 3 hours per
+    # point from the start would drift wherever a reading is missing.
+    return {"start": full[0].isoformat(), "step_hours": step_hours,
+            "times": [full[i].isoformat() for i in keep],
+            "depth_in": [round(avg[i], 1) for i in keep]}
 
 
 def bin_snow(hourly, now, bin_hours):

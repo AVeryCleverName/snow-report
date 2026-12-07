@@ -151,13 +151,52 @@
   .fchart .cum { fill: none; stroke: var(--text); stroke-width: 2; stroke-linejoin: round; }
   .fchart .dashed { stroke-dasharray: 5 4; }
   .fchart .dot { fill: var(--text); stroke: var(--card); stroke-width: 2; }
-  .fchart .hit { fill: transparent; cursor: pointer; outline: none; }
-  .fchart .hit.sel, .fchart .hit:focus-visible { fill: var(--accent); fill-opacity: .08; }
   .legend .lg-band { width: 14px; height: 10px; border: 0; background: var(--muted); opacity: .4; }
   .legend .lg-fbar { width: 8px; height: 10px; border: 0; background: var(--accent); }
   .fsum { margin: 0 0 4px; }
   .fsum b { font-size: 16px; }
-  .fread { min-height: 2.8em; font-size: 13px; margin: 0 0 6px; }
+
+  /* Interactive charts: hover, click-and-drag, or touch-and-slide shows a
+     vertical line and a readout box at the nearest real data point.
+     touch-action: pan-y lets a vertical swipe scroll the page as usual,
+     while a sideways drag moves the line. */
+  .ichart { position: relative; touch-action: pan-y; cursor: crosshair; outline: none;
+            -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  .ichart:focus-visible { box-shadow: 0 0 0 2px var(--accent); border-radius: 6px; }
+  .xline { position: absolute; width: 0; border-left: 1.5px solid var(--text); pointer-events: none; }
+  .xdot { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%;
+          background: var(--text); border: 2px solid var(--card); pointer-events: none; }
+  .xdot.snow { background: var(--accent); }
+  .tip {
+    position: absolute; z-index: 3; pointer-events: none; max-width: min(200px, 64%);
+    background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 9px;
+    box-shadow: 0 3px 12px rgba(0, 0, 0, .18); padding: 6px 9px; font-size: 12px; line-height: 1.35;
+    font-variant-numeric: tabular-nums;
+  }
+  .tip .t { font-weight: 700; font-size: 13px; }
+  .tip .m { color: var(--muted); font-size: 11px; }
+  /* "Measured" is solid like observed data everywhere; "Forecast" is accent-colored like the Coming rows. */
+  .kind { font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+  .kind.obs { color: var(--text); }
+  .kind.fc { color: var(--accent); }
+  .hint::before { content: "Tap or drag the chart for numbers"; }
+  @media (hover: hover) { .hint::before { content: "Hover or drag over the chart for numbers"; } }
+
+  /* Table cells: tap one to see what it's based on. */
+  #compare tr:not(.sec) td, table.fc td { cursor: pointer; }
+  td.picked { box-shadow: inset 0 0 0 2px var(--accent); border-radius: 10px; }
+  main { position: relative; }
+  .cellinfo {
+    position: absolute; z-index: 4; width: min(340px, calc(100% - 8px));
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .2); padding: 10px 12px 10px; font-size: 13px; line-height: 1.4;
+  }
+  .cellinfo h4 { margin: 0 22px 4px 0; font-size: 14px; }
+  .cellinfo ul { margin: 4px 0; padding-left: 18px; }
+  .cellinfo li { margin: 1px 0; }
+  .cellinfo p { margin: 5px 0 0; }
+  .cellinfo .close { position: absolute; top: 4px; right: 6px; border: 0; background: none; color: var(--muted);
+                     font-size: 20px; line-height: 1; padding: 4px; cursor: pointer; }
 
   /* Road status */
   .r-open   { background: #dcfce7; color: #166534; }
@@ -228,6 +267,7 @@
   <h2>Zone details</h2>
   <div id="details"></div>
   </section>
+  <div class="cellinfo" id="cellinfo" role="dialog" aria-label="What this number is based on" hidden></div>
 </main>
 
 <script>
@@ -246,22 +286,142 @@ function ago(iso) {
   return hrs < 1 ? "just now" : hrs < 48 ? Math.round(hrs) + "h ago" : Math.round(hrs / 24) + "d ago";
 }
 
-// Draw a 7-day depth line as an inline SVG (no chart library needed).
-function sparkline(spark) {
+// ---- Interactive charts ------------------------------------------------------
+// Each chart's SVG sits in a <div class="ichart"> with an overlay: a vertical
+// line, dots on the series, and a readout box. The chart registers its real
+// data points in CHARTS (x and y in the SVG's own viewBox units, plus a
+// function that writes the readout), and the pointer code below snaps to the
+// point nearest the finger or mouse. Works for every chart the same way.
+const CHARTS = {};
+
+const in1 = v => v == null ? "–" : v.toFixed(1) + '"';           // 2.0"
+const span1 = (lo, hi) => lo == null ? "–" : lo === hi ? in1(hi) : `${lo.toFixed(1)}–${in1(hi)}`;
+// "Fri: 0–3.6" across 7 models": the spread of the models' snow for one day.
+const num1 = v => String(+v.toFixed(1));                              // 2.0 -> "2", 3.64 -> "3.6"
+function modelRange(day, vals) {
+  if (!vals.length) return "";
+  const lo = Math.min(...vals), hi = Math.max(...vals);
+  const amt = num1(lo) === num1(hi) ? num1(hi) : `${num1(lo)}–${num1(hi)}`;
+  return `${day}: ${amt}" across ${vals.length} model${vals.length > 1 ? "s" : ""}`;
+}
+const KIND = { obs: `<div class="kind obs">✓ Measured</div>`, fc: `<div class="kind fc">→ Forecast</div>` };
+const hm = d => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const dayHour = d => d.toLocaleString([], { weekday: "short", hour: "numeric" });
+
+// spec: { vb: [x, y, w, h] (the SVG viewBox), y: [top, bottom] (line extent),
+//         pts: [{ x, dots: [[y, "snow"?], ...], tip: () => html }] sorted by x,
+//         start: index to show first when using the keyboard }
+function ichart(id, svg, spec, label) {
+  CHARTS[id] = spec;
+  return `<div class="ichart" data-cid="${id}" tabindex="0" role="group"
+    aria-label="${label}. Use left and right arrow keys for exact numbers.">${svg}
+    <div class="xline" hidden></div><div class="tip" aria-live="polite" hidden></div></div>`;
+}
+
+// Snap to the point nearest a screen x position.
+function chartAt(el, clientX) {
+  const c = CHARTS[el.dataset.cid], r = el.querySelector("svg").getBoundingClientRect();
+  const vx = c.vb[0] + (clientX - r.left) / r.width * c.vb[2];
+  let best = 0;
+  c.pts.forEach((p, i) => { if (Math.abs(p.x - vx) < Math.abs(c.pts[best].x - vx)) best = i; });
+  pick(el, best);
+}
+
+// Show the line, dots and readout for point i.
+function pick(el, i) {
+  const c = CHARTS[el.dataset.cid], p = c.pts[i];
+  if (!p) return;
+  el.dataset.i = i;
+  const r = el.querySelector("svg").getBoundingClientRect(), box = el.getBoundingClientRect();
+  const px = vx => r.left - box.left + (vx - c.vb[0]) / c.vb[2] * r.width;
+  const py = vy => r.top - box.top + (vy - c.vb[1]) / c.vb[3] * r.height;
+  const x = px(p.x), top = py(c.y[0]);
+  const line = el.querySelector(".xline"), tip = el.querySelector(".tip");
+  Object.assign(line.style, { left: x + "px", top: top + "px", height: py(c.y[1]) - top + "px" });
+  line.hidden = false;
+  el.querySelectorAll(".xdot").forEach(d => d.remove());
+  for (const [vy, cls] of p.dots) {
+    const d = document.createElement("div");
+    d.className = "xdot " + (cls || "");
+    Object.assign(d.style, { left: x + "px", top: py(vy) + "px" });
+    el.append(d);
+  }
+  tip.innerHTML = p.tip();
+  tip.hidden = false;
+  // Beside the line (right if it fits, else left), so the line and dots stay visible.
+  const w = tip.offsetWidth, W = el.clientWidth;
+  const left = x + 10 + w <= W ? x + 10 : x - 10 - w;
+  tip.style.left = Math.max(0, Math.min(W - w, left)) + "px";
+  tip.style.top = top + "px";
+}
+
+function unpick(el) {
+  el.querySelector(".xline").hidden = el.querySelector(".tip").hidden = true;
+  el.querySelectorAll(".xdot").forEach(d => d.remove());
+  delete el.dataset.i;
+}
+
+function wireChart(el) {
+  if (el.dataset.wired) return;
+  el.dataset.wired = "1";
+  // Mouse: hover is enough; pressing and dragging works too, even past the
+  // edge (pointer capture). Touch/pen: the line follows the finger while
+  // it's down and stays when it lifts, so the numbers can be read.
+  el.addEventListener("pointerdown", e => {
+    if (e.button > 0) return;
+    el.setPointerCapture(e.pointerId);
+    chartAt(el, e.clientX);
+  });
+  el.addEventListener("pointermove", e => {
+    if (e.pointerType === "mouse" || el.hasPointerCapture(e.pointerId)) chartAt(el, e.clientX);
+  });
+  el.addEventListener("pointerleave", e => { if (e.pointerType === "mouse") unpick(el); });
+  // The browser cancels the touch when the swipe turns into a page scroll.
+  el.addEventListener("pointercancel", () => unpick(el));
+  el.addEventListener("keydown", e => {
+    const c = CHARTS[el.dataset.cid], cur = el.dataset.i;
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (step) {
+      e.preventDefault();
+      pick(el, cur == null ? (c.start || 0) : Math.max(0, Math.min(c.pts.length - 1, +cur + step)));
+    } else if (e.key === "Escape") unpick(el);
+  });
+  el.addEventListener("blur", () => unpick(el));
+}
+const wireCharts = () => document.querySelectorAll(".ichart").forEach(wireChart);
+
+// Tapping anywhere outside a chart closes its readout (phones don't "leave").
+document.addEventListener("pointerdown", e => {
+  document.querySelectorAll(".ichart[data-i]").forEach(el => { if (!el.contains(e.target)) unpick(el); });
+});
+// Positions are in pixels, so a rotation or resize would leave them misplaced.
+window.addEventListener("resize", () => document.querySelectorAll(".ichart[data-i]").forEach(unpick));
+
+// 7-day snow depth line: the zone average, one point every 3 hours.
+function sparkline(spark, id, names) {
   if (!spark || spark.depth_in.length < 2) return `<div class="meta">No depth history.</div>`;
   const v = spark.depth_in;
   const lo = Math.min(...v), hi = Math.max(...v);
   const range = Math.max(hi - lo, 2);              // avoid a wild line when it's flat
   const W = 300, H = 56, pad = 4;
-  const pts = v.map((d, i) =>
-    `${(i / (v.length - 1) * W).toFixed(1)},${(H - pad - (d - lo) / range * (H - 2 * pad)).toFixed(1)}`
-  ).join(" ");
-  return `
+  const sx = i => i / (v.length - 1) * W, sy = d => H - pad - (d - lo) / range * (H - 2 * pad);
+  const pts = v.map((d, i) => `${sx(i).toFixed(1)},${sy(d).toFixed(1)}`).join(" ");
+  const from = names.length > 1 ? `average of ${names.join(", ")}` : names[0];
+  const svg = `
     <svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img"
          aria-label="Snow depth over 7 days, from ${inches(v[0])} to ${inches(v[v.length - 1])}">
       <polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="2"
                 vector-effect="non-scaling-stroke" stroke-linejoin="round"/>
-    </svg>
+    </svg>`;
+  const spec = {
+    vb: [0, 0, W, H], y: [0, H], start: v.length - 1,
+    pts: v.map((d, i) => ({
+      x: sx(i), dots: [[sy(d)]],
+      tip: () => `${KIND.obs}<div class="t">${dayHour(new Date(spark.times[i]))}</div>
+        <div>Depth ${in1(d)}</div><div class="m">SNOTEL, ${from}</div>`,
+    })),
+  };
+  return `${ichart("s-" + id, svg, spec, "Snow depth over 7 days")}
     <div class="sparklabels"><span>7 days ago · ${inches(v[0])}</span>
       <span>low ${inches(lo)} · high ${inches(hi)}</span><span>now · ${inches(v[v.length - 1])}</span></div>`;
 }
@@ -280,11 +440,12 @@ const snowAmt = v => v == null ? "–" : v < 0.5 ? (v > 0 ? "<1\"" : "0") : Math
 function forecastSection(z) {
   const f = z.forecast;
   if (!f) return `<h3>Forecast</h3><p class="meta">NWS forecast unavailable right now.</p>`;
+  const a = (col, i) => `data-k="fc-${col}" data-z="${z.id}" data-day="${i}" tabindex="0"`;
   const rows = f.days.map((d, i) => `<tr>
-      <td>${dayName(d.date, i)}</td>
-      <td>${d.high_f}° / ${d.low_f}°</td>
-      <td class="${d.snow_in >= 1 ? "snowy" : ""}">${snowAmt(d.snow_in)}</td>
-      <td>${d.cloud_pct == null ? "–" : d.cloud_pct + "%"}</td></tr>`).join("");
+      <td ${a("day", i)}>${dayName(d.date, i)}</td>
+      <td ${a("temp", i)}>${d.high_f}° / ${d.low_f}°</td>
+      <td class="${d.snow_in >= 1 ? "snowy" : ""}" ${a("snow", i)}>${snowAmt(d.snow_in)}</td>
+      <td ${a("cloud", i)}>${d.cloud_pct == null ? "–" : d.cloud_pct + "%"}</td></tr>`).join("");
   const total = f.days.reduce((sum, d) => sum + (d.snow_in || 0), 0);
   return `<h3>7-day forecast · ${snowAmt(total)} total</h3>
     <div class="meta">NWS grid ${feet(f.grid_elev_ft)} · ${z.base.station} station ${feet(z.base.elev_ft)}</div>
@@ -391,13 +552,54 @@ function tempChart(z) {
 
   const obsHigh = c.obs_temp.length ? Math.round(Math.max(...c.obs_temp.map(p => p[1]))) : null;
   const fcHigh = c.fc_temp.length ? Math.round(Math.max(...c.fc_temp.map(p => p[1]))) : null;
+  const svg = `<svg class="tchart" viewBox="0 0 ${W} ${SB + SH + 20}" role="img"
+      aria-label="Temperature at ${c.station}: observed high ${obsHigh}°, forecast high ${fcHigh}° over the next 5 days">${s}</svg>`;
+
+  // Readout points: every hourly temperature, measured and forecast.
+  // Times in data.json are hours from "now", rounded to 0.1 h; both sources
+  // report on the hour, so the time is rounded back to the hour.
+  const at = h => new Date(Math.round((now.getTime() + h * 36e5) / 36e5) * 36e5);
+  const binOf = h => Math.floor(h / c.bin_hours) * c.bin_hours;   // same rule as fetch_snow.py
+  const obsBins = new Map(c.obs_snow), fcBins = new Map(c.fc_snow);
+  const f = z.future;
+  // The models' snow for the whole local (Utah) day containing a forecast hour.
+  const modelDay = t => {
+    const i = f ? f.dates.indexOf(t.toLocaleDateString("en-CA", { timeZone: "America/Denver" })) : -1;
+    const vals = i < 0 ? [] : Object.values(f.models).map(d => d[i]).filter(v => v != null);
+    if (!vals.length) return "";
+    const day = i === 0 ? "Rest of today" : t.toLocaleDateString([], { weekday: "short", timeZone: "America/Denver" });
+    return `<div class="m">${modelRange(day, vals)}</div>`;
+  };
+  const pts = [...c.obs_temp.map(p => [...p, "obs"]), ...c.fc_temp.map(p => [...p, "fc"])]
+    .filter(([h]) => h >= c.start_h && h <= c.end_h).sort((a, b) => a[0] - b[0]);
+  const spec = {
+    vb: [0, 0, W, SB + SH + 20], y: [T - 4, SB + SH],
+    start: Math.max(0, pts.findIndex(p => p[2] === "fc") - 1),    // the latest measurement
+    pts: pts.map(([h, t, kind]) => {
+      const b = binOf(h), snow = (kind === "obs" ? obsBins : fcBins).get(b);
+      const dots = [[y(t)]];
+      if (snow != null) dots.push([SB + SH - snow / maxSnow * SH, "snow"]);
+      return { x: x(h), dots, tip: () => {
+        // Bars are counted from "now" (not on the hour), so show their exact edges.
+        const edge = hb => new Date(now.getTime() + hb * 36e5);
+        const win = `${hm(edge(b))}–${hm(edge(b + c.bin_hours))}`;
+        const snowTxt = snow != null ? in1(snow)
+          : kind === "obs" ? `none <span class="m">(bars count 2"+ snowfalls)</span>` : 'under 0.1"';
+        return `${KIND[kind]}<div class="t">${dayHour(at(h))}</div>
+          <div>${Math.round(t)}°F${Math.round(t) > 32 ? " <span class=\"m\">above freezing</span>" : ""}</div>
+          <div>Snow ${win}: ${snowTxt}</div>
+          ${kind === "fc" ? modelDay(at(h)) : ""}
+          <div class="m">${kind === "obs" ? `SNOTEL ${c.station}` : `NWS${c.grid_elev_ft ? " grid " + feet(c.grid_elev_ft) : ""}`}</div>`;
+      } };
+    }),
+  };
   return `<h3>Temperature · ${c.station}</h3>
-    <svg class="tchart" viewBox="0 0 ${W} ${SB + SH + 20}" role="img"
-      aria-label="Temperature at ${c.station}: observed high ${obsHigh}°, forecast high ${fcHigh}° over the next 5 days">${s}</svg>
+    ${ichart("t-" + z.id, svg, spec, `Temperature and snow at ${c.station}`)}
     <div class="legend">
       <span><i class="lg-solid"></i>observed (SNOTEL)</span>
       <span><i class="lg-dash"></i>forecast (NWS${c.grid_elev_ft ? " " + feet(c.grid_elev_ft) : ""})</span>
       <span><i class="lg-bar"></i>snow / ${c.bin_hours} h</span>
+      <span class="hint"></span>
     </div>`;
 }
 
@@ -405,7 +607,7 @@ function tempChart(z) {
 // Daily NWS snowfall bars, the NWS running total (line), and the min–max
 // range of several weather models' running totals (gray band). Days after
 // confident_days sit on a light background and are drawn faded.
-const FUTURE = {};       // chart data by id, for the tap-a-day readout
+// Hover, drag or tap a day for its numbers (see ichart above).
 const shortDay = (date, i) => i === 0 ? "Today"
   : new Date(date + "T12:00").toLocaleDateString([], { weekday: "short" });
 const range = (lo, hi) => Math.round(lo) === Math.round(hi) ? snowAmt(hi) : `${Math.round(lo)}–${snowAmt(hi)}`;
@@ -426,7 +628,6 @@ function futureSection(f, id, compact) {
   const names = f ? Object.values(f.model_names) : [];
   // Nothing to draw if both NWS and every model are unavailable.
   if (!f || (!names.length && f.nws_in.every(v => v == null))) return "";
-  FUTURE[id] = f;
   const n = f.dates.length, conf = f.confident_days;
   const W = 340, L = 30, R = 34, T = 34, B = 150;       // plot: x L..W-R, y T..B (label strip above T)
   const cw = (W - L - R) / n;                          // one column per day
@@ -482,44 +683,44 @@ function futureSection(f, id, compact) {
     s += `<text x="${xb(li) + 6}" y="${y(lv) + 4}" class="cl endtxt">${snowAmt(lv)}</text>`;
   }
 
-  // Day labels, plus a full-height tap target per day.
+  // Day labels.
   f.dates.forEach((d, i) => {
     s += `<text x="${xb(i) + cw / 2}" y="${B + 15}" class="cl" text-anchor="middle">${shortDay(d, i)}</text>`;
-    s += `<rect x="${xb(i)}" y="${T}" width="${cw}" height="${B - T + 20}" class="hit"
-      data-fid="${id}" data-day="${i}" tabindex="0" role="button" aria-label="${shortDay(d, i)} details"/>`;
   });
+
+  const svg = `<svg class="fchart" viewBox="0 ${T - 22} ${W} ${B - T + 44}" role="img"
+      aria-label="Forecast snow, next ${n} days: NWS total ${snowAmt(f.nws_cum[last - 1])}">${s}</svg>`;
+  // Readout points: one per day, at the middle of its column (where its bar is).
+  const spec = {
+    vb: [0, T - 22, W, B - T + 44], y: [T - 20, B], start: 0,
+    pts: f.dates.map((d, i) => {
+      const v = f.nws_in[i];
+      return { x: xb(i) + cw / 2, dots: v != null && v >= 0.1 ? [[y(v), "snow"]] : [], tip: () => {
+        const day = i === 0 ? "Today (rest of day)"
+          : new Date(d + "T12:00").toLocaleDateString([], { weekday: "short", month: "numeric", day: "numeric" });
+        const vals = Object.values(f.models).map(m => m[i]).filter(m => m != null);
+        const total = f.model_lo_cum[i] != null ? ` · models ${span1(f.model_lo_cum[i], f.model_hi_cum[i])}` : "";
+        return `${KIND.fc}<div class="t">${day}</div>
+          ${i >= conf ? `<div class="m">lower confidence</div>` : ""}
+          <div>NWS: ${in1(v)}</div>
+          <div>${modelRange(i === 0 ? "Rest of today" : shortDay(d, i), vals) || "Models: –"}</div>
+          <div class="m">Total so far: NWS ${in1(f.nws_cum[i])}${total}</div>`;
+      } };
+    }),
+  };
 
   return `${compact ? "" : "<h3>Future snow</h3>"}
     ${futureSummary(f)}
-    <svg class="fchart" viewBox="0 ${T - 22} ${W} ${B - T + 44}" role="img"
-      aria-label="Forecast snow, next ${n} days: NWS total ${snowAmt(f.nws_cum[last - 1])}">${s}</svg>
+    ${ichart("f-" + id, svg, spec, `Forecast snow, next ${n} days`)}
     <div class="legend">
       <span><i class="lg-fbar"></i>NWS daily</span>
       <span><i></i>NWS running total</span>
       ${names.length ? `<span><i class="lg-band"></i>range of ${names.length} models</span>` : ""}
+      <span class="hint"></span>
     </div>
-    <p class="fread meta" id="fread-${id}">Tap a day for its numbers.</p>
     <p class="para meta">${names.length ? `Models: ${names.join(", ")} (via Open-Meteo), adjusted to ${f.place} ${feet(f.elev_ft)},
       snow at ${f.ratio}:1.` : "Model forecasts unavailable right now."}${f.nws_grid_elev_ft && f.nws_grid_elev_ft !== f.elev_ft ? ` NWS grid ${feet(f.nws_grid_elev_ft)}.` : ""} Today = rest of today.</p>`;
 }
-
-// Tap (or keyboard-focus) a day column to read its numbers.
-function showFutureDay(el) {
-  const f = FUTURE[el.dataset.fid], i = +el.dataset.day;
-  el.closest("svg").querySelectorAll(".hit").forEach(h => h.classList.toggle("sel", h === el));
-  const day = new Date(f.dates[i] + "T12:00").toLocaleDateString([], { weekday: "long", month: "numeric", day: "numeric" });
-  const vals = Object.values(f.models).map(d => d[i]).filter(v => v != null);
-  const models = vals.length ? `models ${range(Math.min(...vals), Math.max(...vals))} (${vals.length})` : "no model data";
-  const total = f.model_lo_cum[i] != null ? ` · models ${range(f.model_lo_cum[i], f.model_hi_cum[i])}` : "";
-  document.getElementById("fread-" + el.dataset.fid).innerHTML =
-    `<b>${day}${i >= f.confident_days ? " (lower confidence)" : ""}</b><br>
-     That day: NWS ${snowAmt(f.nws_in[i])} · ${models}<br>
-     Total so far: NWS ${snowAmt(f.nws_cum[i])}${total}`;
-}
-["click", "focusin"].forEach(type => document.addEventListener(type, e => {
-  const el = e.target.closest && e.target.closest(".hit[data-fid]");
-  if (el) showFutureDay(el);
-}));
 
 // ---- Roads (UDOT) ----
 const ROAD_RANK = { open: 0, restricted: 1, closed: 2 };
@@ -666,38 +867,41 @@ function render() {
 
   // Main comparison table, in three labeled sections: Fell, Coming, Now.
   const sec = (cls, title, sub) => `<tr class="sec ${cls}"><td colspan="${zones.length + 1}">${title} <span>${sub}</span></td></tr>`;
-  const row = (cls, label, lead, hl, cell) => `<tr class="snow ${cls}"><td>${label}</td>${zones.map(z =>
-    `<td class="${lead.zones.includes(z) ? hl : ""}">${cell(z)}</td>`).join("")}</tr>`;
+  // Every cell carries data-k (which row) and data-z (which zone), so tapping
+  // it can explain what it's based on (cellInfo below).
+  const cellAttrs = (k, z) => `data-k="${k}"${z ? ` data-z="${z.id}"` : ""} tabindex="0"`;
+  const row = (k, cls, label, lead, hl, cell) => `<tr class="snow ${cls}"><td ${cellAttrs(k)}>${label}</td>${zones.map(z =>
+    `<td class="${lead.zones.includes(z) ? hl : ""}" ${cellAttrs(k, z)}>${cell(z)}</td>`).join("")}</tr>`;
   let html = `<tr><th></th>${zones.map(z =>
     `<th><a href="#zone-${z.id}" data-open="${z.id}">${z.name}${z.flagged ? " ⚠" : ""}</a></th>`).join("")}</tr>`;
 
   html += sec("fell", "✓ Fell", "measured at SNOTEL stations");
-  html += row("", "Last 24h", fell24, "lead", z => inches(z.new_24h));
-  html += row("small", "Last 7 days", fell7, "lead", z => inches(z.new_7d));
+  html += row("fell24", "", "Last 24h", fell24, "lead", z => inches(z.new_24h));
+  html += row("fell7", "small", "Last 7 days", fell7, "lead", z => inches(z.new_7d));
 
   html += sec("coming", "→ Coming", "NWS forecast (model range if they disagree)");
-  html += row("fcrow", "Next 24h", coming24, "most", z => comingCell(z, "24"));
-  html += row("fcrow small", "Next 72h", coming72, "most", z => comingCell(z, "72"));
+  html += row("next24", "fcrow", "Next 24h", coming24, "most", z => comingCell(z, "24"));
+  html += row("next72", "fcrow small", "Next 72h", coming72, "most", z => comingCell(z, "72"));
 
   html += sec("now", "Now", "snowpack, roads, surface");
-  html += `<tr><td>Base</td>${zones.map(z =>
-    `<td>${inches(z.base.depth_in)}<span class="note">${z.base.station}<br>${feet(z.base.elev_ft)}</span></td>`).join("")}</tr>`;
+  html += `<tr><td ${cellAttrs("base")}>Base</td>${zones.map(z =>
+    `<td ${cellAttrs("base", z)}>${inches(z.base.depth_in)}<span class="note">${z.base.station}<br>${feet(z.base.elev_ft)}</span></td>`).join("")}</tr>`;
   // "Snowbird only" when just one of the zone's stations has a 30-year median.
   const pctNote = z => z.pct_from.length === 1 && z.stations.length > 1
     ? `<span class="note">${z.pct_from[0]} only</span>` : "";
-  html += `<tr><td>% of normal<span class="note">SWE vs median</span></td>${zones.map(z =>
-    `<td>${pct(z.pct_median)}${pctNote(z)}</td>`).join("")}</tr>`;
+  html += `<tr><td ${cellAttrs("pct")}>% of normal<span class="note">SWE vs median</span></td>${zones.map(z =>
+    `<td ${cellAttrs("pct", z)}>${pct(z.pct_median)}${pctNote(z)}</td>`).join("")}</tr>`;
   if (data.roads) {
     const rt = roadTime();
-    html += `<tr><td>Roads<span class="note">as of ${rt.text}</span></td>${zones.map(z => {
+    html += `<tr><td ${cellAttrs("roads")}>Roads<span class="note">as of ${rt.text}</span></td>${zones.map(z => {
       const rs = (data.roads.zones[z.id] || []);
       const worst = rs.reduce((w, r) => ROAD_RANK[r.status] > ROAD_RANK[w.status] ? r : w, rs[0]);
-      return `<td>${worst ? roadChip(worst) : "–"}${rs.length > 1 && worst
+      return `<td ${cellAttrs("roads", z)}>${worst ? roadChip(worst) : "–"}${rs.length > 1 && worst
         ? `<span class="note">${worst.status === "open" ? "all open" : worst.name.split(" ")[0]}</span>` : ""}</td>`;
     }).join("")}</tr>`;
   }
-  html += `<tr><td>Snow quality<span class="note">since last 2"+</span></td>${zones.map(z =>
-    `<td>${chip(z.quality && z.quality.label)}</td>`).join("")}</tr>`;
+  html += `<tr><td ${cellAttrs("quality")}>Snow quality<span class="note">since last 2"+</span></td>${zones.map(z =>
+    `<td ${cellAttrs("quality", z)}>${chip(z.quality && z.quality.label)}</td>`).join("")}</tr>`;
   document.getElementById("compare").innerHTML = html;
 
   // Tap-to-expand details for each zone. <details> is built into HTML:
@@ -718,7 +922,7 @@ function render() {
         ${futureSection(z.future, z.id)}
         ${forecastSection(z)}
         <h3>Snowpack</h3>
-        ${sparkline(z.spark)}
+        ${sparkline(z.spark, z.id, z.stations.map(s => s.name))}
         <dl>
           ${bestRow("Fell 24h", "new_24h")}
           ${bestRow("Fell 48h", "new_48h")}
@@ -751,6 +955,158 @@ function render() {
 }
 
 
+// ---- Tap a table cell: what is this number based on? -------------------------
+// "Mon 12/7, 11:00 AM": with the date, since a 7-day window starts on the same weekday it ends.
+const fmtWhen = t => new Date(t).toLocaleString([], { weekday: "short", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" });
+// Same rule as trusted() in fetch_snow.py: skip flagged stations unless all are flagged.
+const trustedSt = (z, key) => {
+  const good = z.stations.filter(s => s[key] != null && !s.flags.length);
+  return good.length ? good : z.stations.filter(s => s[key] != null);
+};
+const QUALITY_RULE = `Stayed cold: 2 h or less above 32° and a high of 34° or less.
+  Melt-freeze likely: 6+ h above 32° or a high of 38°+. Anything between: some warming.`;
+
+// What a row means, for the row-label cells (first column).
+const ROW_ABOUT = {
+  fell24: ["Last 24h", `${KIND.obs}<p>New snow at each zone's SNOTEL stations over the last 24 hours, averaged
+    across the zone. It adds up every rise in snow depth of 2" or more, so settling doesn't cancel new snow.
+    Tap a number for its stations.</p>`],
+  fell7: ["Last 7 days", `${KIND.obs}<p>Same as Last 24h, over 7 days. Tap a number for its stations.</p>`],
+  next24: ["Next 24h", `${KIND.fc}<p>Forecast snow from now through the next 24 hours: the NWS forecast,
+    with the range of several weather models underneath when they disagree. Tap a number for its sources.</p>`],
+  next72: ["Next 72h", `${KIND.fc}<p>Same as Next 24h, through the next 72 hours.</p>`],
+  base: ["Base", `${KIND.obs}<p>Snow depth at each zone's base station, from its latest hourly SNOTEL reading.</p>`],
+  pct: ["% of normal", `${KIND.obs}<p>Water held in the snowpack (SWE) now, as a percentage of the 1991–2020
+    median for today's date.</p>`],
+  roads: ["Roads", `<p>UDOT road status. Each cell shows the worst road in that zone.</p>`],
+  quality: ["Snow quality", `${KIND.obs}<p>How warm it has been since the last 2"+ snowfall, from hourly SNOTEL
+    temperatures at the zone's base station.</p><p class="meta">${QUALITY_RULE}</p>`],
+};
+
+// Returns [title, html] for a cell. k = row key, z = zone (none for row labels).
+function cellInfo(k, z, day) {
+  if (!z) return ROW_ABOUT[k] || ["", ""];
+  if (k === "fell24" || k === "fell7") {
+    const hours = k === "fell24" ? 24 : 168, key = k === "fell24" ? "new_24h" : "new_7d";
+    const used = trustedSt(z, key);
+    const list = z.stations.map(s => {
+      const win = s.updated ? `${fmtWhen(new Date(s.updated) - hours * 36e5)} → ${fmtWhen(s.updated)}` : "no data";
+      const skip = s[key] != null && !used.includes(s) ? ` · <span class="warn">not used: ${s.flags.join("; ")}</span>` : "";
+      return `<li>${s.name} ${feet(s.elev_ft)}: <b>${inches(s[key])}</b><br><span class="meta">${win}</span>${skip}</li>`;
+    }).join("");
+    return [`${z.name} · new snow, last ${hours === 24 ? "24h" : "7 days"}`,
+      `${KIND.obs}<ul>${list}</ul>
+       <p>Shown: <b>${inches(z[key])}</b>, ${used.length > 1 ? `the average of ${used.length} stations` : "from 1 station"}.
+       Each window ends at that station's latest hourly reading.</p>
+       <p class="meta">Adds up every rise in snow depth of 2" or more (readings smoothed over 3 hours),
+       so settling doesn't cancel new snow.</p>`];
+  }
+  if (k === "next24" || k === "next72") {
+    const h = k === "next24" ? 24 : 72, f = z.future, n = f && f.next && f.next[h];
+    if (!n) return [`${z.name} · next ${h}h`, `<p>No forecast available right now.</p>`];
+    const from = new Date(f.counted_from), to = new Date(from.getTime() + h * 36e5);
+    const names = Object.values(f.model_names).join(", ");
+    const why = n.agree === false ? "The models disagree, so the table shows their range under the NWS number."
+      : n.agree ? "The models agree, so the table shows just the NWS number." : "Too few models reported for a range.";
+    return [`${z.name} · forecast snow, next ${h}h`,
+      `${KIND.fc}<ul>
+         <li>NWS: <b>${in1(n.nws_in)}</b><br><span class="meta">hourly snowfall forecast for the NWS grid
+           cell${f.nws_grid_elev_ft ? " at " + feet(f.nws_grid_elev_ft) : ""}</span></li>
+         <li>Models: <b>${span1(n.lo_in, n.hi_in)}</b><br><span class="meta">range of ${n.models} models
+           (${names}), adjusted to ${f.place} ${feet(f.elev_ft)}, snow at ${f.ratio}:1</span></li></ul>
+       <p>Window: ${fmtWhen(from)} → ${fmtWhen(to)}, starting when the forecast was fetched.</p>
+       <p class="meta">${why}</p>`];
+  }
+  if (k === "base") {
+    const s = z.stations.find(s => s.name === z.base.station) || {};
+    return [`${z.name} · base depth`,
+      `${KIND.obs}<p><b>${inches(z.base.depth_in)}</b> of snow on the ground at ${z.base.station}
+         ${feet(z.base.elev_ft)}, the zone's base station.</p>
+       <p>Latest hourly SNOTEL reading: ${s.updated ? `${fmtWhen(s.updated)} (${ago(s.updated)})` : "none"}.</p>`];
+  }
+  if (k === "pct") {
+    const list = z.stations.map(s => `<li>${s.name}: ${s.swe_in != null ? `SWE ${s.swe_in}"` : "no SWE reading"}${
+      z.pct_from.includes(s.name) ? ` vs median ${s.swe_median_in}" (${s.pct_median}%)` : ` · <span class="meta">no 30-year median, not counted</span>`}</li>`).join("");
+    return [`${z.name} · % of normal`,
+      `${KIND.obs}<ul>${list}</ul>
+       <p>Shown: <b>${pct(z.pct_median)}</b> = total SWE ÷ total median, for the stations with a median.</p>
+       <p class="meta">SWE (snow water equivalent) is how much water the snowpack holds. The median is for
+       today's date over 1991–2020. Daily SNOTEL values.</p>`];
+  }
+  if (k === "roads") {
+    const rs = (data.roads && data.roads.zones[z.id]) || [], rt = roadTime();
+    const list = rs.map(r => {
+      const cond = [...r.surface, ...r.weather].join(" · ");
+      return `<li>${esc(r.name)}: ${roadChip(r)}${cond ? `<br><span class="meta">${esc(cond)}</span>` : ""}</li>`;
+    }).join("");
+    return [`${z.name} · roads`,
+      `<ul>${list || "<li>No roads tracked</li>"}</ul>
+       <p>UDOT, as of ${rt.text}${data.roads.stale ? " (UDOT unreachable, last known)" : ""}. The table shows the
+       worst of these. Events and cameras are in the zone's details below.</p>`];
+  }
+  if (k === "quality") {
+    const q = z.quality;
+    return [`${z.name} · snow quality`, q
+      ? `${KIND.obs}<p>Last 2"+ snowfall at ${q.station}: ${q.inches}", ended ${fmtWhen(q.ended)}
+           (${q.days_since} days ago).</p>
+         <p>Since then (hourly SNOTEL temperatures): high ${q.high_f == null ? "–" : q.high_f + "°"},
+           ${q.hours_above_32} h above 32°.</p><p class="meta">${QUALITY_RULE}</p>`
+      : `<p>No 2"+ snowfall at ${z.base.station} since Oct 1.</p>`];
+  }
+  if (k.startsWith("fc-")) {                      // the zone's 7-day forecast table
+    const f = z.forecast, d = f.days[day];
+    const lines = {
+      temp: `<li>High ${d.high_f}° / low ${d.low_f}°<br><span class="meta">warmest and coldest NWS hourly
+        temperatures that day (local midnight to midnight)</span></li>`,
+      snow: `<li>Snow ${snowAmt(d.snow_in)}<br><span class="meta">${d.snow_in == null
+        ? "NWS isn't forecasting snowfall this far out" : "NWS hourly snowfall added up for that day"}</span></li>`,
+      cloud: `<li>Clouds ${d.cloud_pct == null ? "–" : d.cloud_pct + "%"}<br><span class="meta">average NWS sky
+        cover, 9 AM to 4 PM (when sun can warm the snow)</span></li>`,
+    };
+    const col = k.slice(3);
+    return [`${z.name} · ${dayName(d.date, day)}`,
+      `${KIND.fc}<ul>${col === "day" ? lines.temp + lines.snow + lines.cloud : lines[col]}</ul>
+       <p class="meta">NWS grid cell at ${feet(f.grid_elev_ft)} (${z.base.station} station is ${feet(z.base.elev_ft)}).
+       NWS updated ${fmtWhen(f.updated)}.</p>`];
+  }
+  return ["", ""];
+}
+
+const infoBox = document.getElementById("cellinfo");
+let infoCell = null;
+function openInfo(td) {
+  if (td === infoCell) return closeInfo();       // tapping the same cell again closes it
+  const z = data.zones.find(z => z.id === td.dataset.z);
+  const [title, body] = cellInfo(td.dataset.k, z, +td.dataset.day);
+  if (!body) return;
+  if (infoCell) infoCell.classList.remove("picked");
+  infoCell = td;
+  td.classList.add("picked");
+  infoBox.innerHTML = `<button class="close" aria-label="Close">×</button><h4>${title}</h4>${body}`;
+  infoBox.hidden = false;
+  // Just below the cell, centered on it, kept inside the page.
+  const main = infoBox.parentElement.getBoundingClientRect(), r = td.getBoundingClientRect();
+  const w = infoBox.offsetWidth;
+  infoBox.style.left = Math.max(0, Math.min(main.width - w, r.left - main.left + r.width / 2 - w / 2)) + "px";
+  infoBox.style.top = r.bottom - main.top + 6 + "px";
+}
+function closeInfo() {
+  infoBox.hidden = true;
+  if (infoCell) infoCell.classList.remove("picked");
+  infoCell = null;
+}
+document.addEventListener("click", e => {
+  if (e.target.closest(".close")) return closeInfo();
+  if (infoBox.contains(e.target)) return;         // reading or selecting text in the box
+  const td = e.target.closest("td[data-k]");
+  if (td) openInfo(td); else closeInfo();
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") return closeInfo();
+  const td = e.target.closest && e.target.closest("td[data-k]");
+  if (td && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openInfo(td); }
+});
+
 // Tapping a zone name in the table opens that zone's details and scrolls to it.
 document.getElementById("compare").addEventListener("click", e => {
   const link = e.target.closest("[data-open]");
@@ -779,7 +1135,7 @@ setInterval(checkStale, 60e3);
 // "?t=" + time stops the phone from showing a cached, old copy of the data.
 fetch("data.json?t=" + Date.now())
   .then(r => r.json())
-  .then(d => { data = d; render(); renderWatch(); checkStale(); })
+  .then(d => { data = d; render(); renderWatch(); wireCharts(); checkStale(); })
   .catch(() => { document.getElementById("updated").textContent = "Couldn't load data."; });
 </script>
 </body>
