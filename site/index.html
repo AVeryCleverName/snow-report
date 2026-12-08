@@ -813,9 +813,24 @@ function windSection(z) {
     <p class="para meta">${w.station} ${feet(w.elev_ft)} · ${ago(w.time)} · Synoptic (quality-checked)</p>`;
 }
 
+// Snow boards: measured new snow (Synoptic), shown beside the depth-based numbers, not used yet.
+function boardBlock(z) {
+  const bd = z.board;
+  if (!bd) return "";
+  return `<div class="onmtn">
+    <div class="meta"><b>Snow boards</b> (Synoptic) · measured new snow, for comparison; not used in the table</div>
+    ${bd.stations.map(s => `<div class="station">
+      <div>${s.name}<div class="meta">${feet(s.elev_ft)} · ${s.updated ? ago(s.updated) : "no data"}</div></div>
+      <div class="nums">${inches(s.new_24h)} / ${inches(s.new_48h)} / ${inches(s.new_7d)}</div>
+    </div>`).join("")}
+    <div class="meta">Average 24h / 48h / 7d: ${inches(bd.new_24h)} / ${inches(bd.new_48h)} / ${inches(bd.new_7d)}
+      · a board is cleared after each reading period; its rises are added up</div>
+  </div>`;
+}
+
 function onMountain(z) {
   const sy = z.synoptic;
-  if (!sy) return "";
+  if (!sy) return boardBlock(z);
   const main = z.main_source === "Synoptic";
   return `<div class="onmtn">
     <div class="meta"><b>On-mountain stations</b> (Synoptic) · ${main ? "the zone's main numbers" : "comparing with SNOTEL before switching"}</div>
@@ -828,7 +843,7 @@ function onMountain(z) {
     <div class="meta">Average 24h / 48h / 7d: ${inches(sy.new_24h)} / ${inches(sy.new_48h)} / ${inches(sy.new_7d)}${
       main ? ` · SNOTEL ${inches(z.snotel.new_24h)} / ${inches(z.snotel.new_48h)} / ${inches(z.snotel.new_7d)}`
            : ` · SNOTEL ${inches(z.new_24h)} / ${inches(z.new_48h)} / ${inches(z.new_7d)}`}</div>
-  </div>`;
+  </div>${boardBlock(z)}`;
 }
 
 // ---- Watch list tab ----
@@ -1081,10 +1096,13 @@ function cellInfo(k, z, day) {
     const syList = sy ? sy.stations.map(s => `<li>${s.name} ${feet(s.elev_ft)}, ${s.mi} mi: <b>${inches(s[key])}</b>${
       s.flags.length ? ` · <span class="warn">${s.flags.join("; ")}</span>` : ""}</li>`).join("") : "";
     const snotelTotal = onMain ? z.snotel[key] : z[key];
-    const sySection = sy ? `<p><b>On-mountain stations (Synoptic)</b>: ${inches(sy[key])} average${
-      onMain ? ", shown in the table" : ", for comparison; the table uses SNOTEL for now"}.</p><ul>${syList}</ul>` : "";
+    const bd = z.board;
+    const bdSection = bd ? `<p><b>Snow boards (measured, Synoptic)</b>: ${inches(bd[key])} average, for comparison.</p><ul>${
+      bd.stations.map(s => `<li>${s.name} ${feet(s.elev_ft)}: <b>${inches(s[key])}</b></li>`).join("")}</ul>` : "";
+    const sySection = bdSection + (sy ? `<p><b>On-mountain stations (Synoptic)</b>: ${inches(sy[key])} average${
+      onMain ? ", shown in the table" : ", for comparison; the table uses SNOTEL for now"}.</p><ul>${syList}</ul>` : "");
     return [`${z.name} · new snow, last ${hours === 24 ? "24h" : "7 days"}`,
-      `${KIND.obs}${sy ? `<p><b>SNOTEL</b>: ${inches(snotelTotal)} average${onMain ? ", for comparison" : ", shown in the table"}.</p>` : ""}
+      `${KIND.obs}${sy || bd ? `<p><b>SNOTEL</b>: ${inches(snotelTotal)} average${onMain ? ", for comparison" : ", shown in the table"}.</p>` : ""}
        <ul>${list}</ul>${sySection}
        <p>Shown: <b>${inches(z[key])}</b>, ${onMain ? `the average of the on-mountain stations` : used.length > 1 ? `the average of ${used.length} stations` : "from 1 station"}.
        Each window ends at that station's latest hourly reading.</p>

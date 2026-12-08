@@ -24,6 +24,9 @@ ZONES = [
         ],
         # Ridge-top wind from Synoptic (synoptic.py): Snowbird's Hidden Peak, 11,000 ft.
         "synoptic_wind": "HDP",
+        # Snow boards (Synoptic "snow_interval"): measured new snow, logged
+        # beside the depth-based numbers (see SYNOPTIC_* below).
+        "synoptic_board": ["CLN", "AGD"],     # Alta Collins 9,662 ft, Alta Guard House 8,799 ft
     },
     {
         "id": "bcc",
@@ -36,6 +39,8 @@ ZONES = [
             {"triplet": "628:UT:SNTL", "name": "Mill-D North", "elev_ft": 8940},
         ],
         "synoptic_wind": "BRW",       # Brighton Great Western, 10,565 ft
+        # Solitude Summit 9,641 ft, Brighton Crest 9,577 ft, Solitude Base 8,200 ft
+        "synoptic_board": ["SOLSM", "BRC", "SOLBS"],
     },
     {
         "id": "pc",
@@ -55,6 +60,7 @@ ZONES = [
             {"stid": "PCM06", "mi": 3.6},    # PC - Daybreak, 9,240 ft (Canyons side)
         ],
         "synoptic_wind": "PKC",       # PC - Jupiter, 10,015 ft
+        "synoptic_board": ["PCT", "PCM06"],   # PC Summit 9,300 ft, PC Daybreak 9,240 ft
     },
     {
         "id": "snowbasin",
@@ -93,6 +99,7 @@ ZONES = [
             {"stid": "UUSBP", "mi": 1.6},    # Snowbasin Study Plot (Univ. of Utah), 8,297 ft
         ],
         "synoptic_wind": "OGP",       # Mount Ogden, 9,570 ft (top of the resort)
+        "synoptic_board": ["SBBWK"],          # Snowbasin Boardwalk 7,993 ft
     },
 ]
 
@@ -315,6 +322,11 @@ ROAD_STALE_MINUTES = 30
 SYNOPTIC_MAIN_ZONES = []
 SYNOPTIC_COMPARE_EVERY_HOURS = 6   # one log row per zone this often (each one is a commit)
 SYNOPTIC_WIND_MAX_AGE_MIN = 90     # an older wind reading isn't shown
+# Snow boards: a board's reading builds up during snowfall and drops to 0
+# when it's cleared (usually daily). New snow = the sum of rises of at least
+# this much (boards don't settle like a snowpack, so a smaller rise counts
+# than MIN_RISE_IN for depth); clearings are ignored. Logged only for now.
+BOARD_MIN_RISE_IN = 1
 
 # --- Update schedule --------------------------------------------------------
 # The workflow runs every 10 minutes in winter, but SNOTEL is hourly and the

@@ -628,6 +628,27 @@ def synoptic_station(stid, info, mi):
             "flags": find_glitches(depth, [])}
 
 
+def board_station(stid, info):
+    """Measured new snow from one snow board (Synoptic "snow_interval").
+
+    The board's reading rises as snow falls and drops back to ~0 when it's
+    cleared. Summing its rises (despiked, smoothed, at least
+    BOARD_MIN_RISE_IN each) counts the snow and skips the clearings.
+    """
+    board = synoptic.despike(synoptic.hourly(info["series"].get("snow_interval", [])) if info else [],
+                             config.MAX_HOURLY_JUMP_IN)
+    saved, config.MIN_RISE_IN = config.MIN_RISE_IN, config.BOARD_MIN_RISE_IN
+    try:
+        totals = {f"new_{h}": (round(sum(seg["inches"] for seg in rise_segments(since(board, hours))), 1)
+                               if len(since(board, hours)) >= 2 else None)
+                  for h, hours in (("24h", 24), ("48h", 48), ("7d", 168))}
+    finally:
+        config.MIN_RISE_IN = saved
+    return {"stid": stid, "name": info["name"] if info else stid,
+            "elev_ft": info["elev_ft"] if info else None,
+            "updated": board[-1][0].isoformat() if board else None, "flags": [], **totals}
+
+
 def add_synoptic(zones, now):
     """Add on-mountain snow ("synoptic") and ridge wind ("wind") to each zone.
 
@@ -639,14 +660,15 @@ def add_synoptic(zones, now):
     """
     by_id = {z["id"]: z for z in zones}
     snow_ids = [st["stid"] for zc in config.ZONES for st in zc.get("synoptic_snow", [])]
+    snow_ids += [b for zc in config.ZONES for b in zc.get("synoptic_board", []) if b not in snow_ids]
     wind_ids = [zc["synoptic_wind"] for zc in config.ZONES if zc.get("synoptic_wind")]
     for z in zones:
-        z["synoptic"], z["wind"], z["main_source"] = None, None, "SNOTEL"
+        z["synoptic"], z["board"], z["wind"], z["main_source"] = None, None, None, "SNOTEL"
     if not synoptic.token():
         print("Synoptic: SYNOPTIC_TOKEN not set, SNOTEL only")
         return
     try:
-        snow = synoptic.timeseries(snow_ids, ["snow_depth"], 7 * 24 * 60) if snow_ids else {}
+        snow = synoptic.timeseries(snow_ids, ["snow_depth", "snow_interval"], 7 * 24 * 60) if snow_ids else {}
         wind = synoptic.timeseries(wind_ids, ["wind_speed", "wind_gust", "wind_direction"], 24 * 60)
     except Exception as err:
         print(f"::warning::Synoptic failed ({err}); SNOTEL only, no wind")
@@ -663,39 +685,62 @@ def add_synoptic(zones, now):
                 z.update({k: z["synoptic"][k] for k in ("new_24h", "new_48h", "new_7d")})
                 z["main_source"] = "Synoptic"
                 z["stations_away"] = None     # on-mountain now: no "nearby stations" marker
+        if zc.get("synoptic_board"):
+            boards = [board_station(b, snow.get(b)) for b in zc["synoptic_board"]]
+            z["board"] = {"stations": boards,
+                          **{k: average(boards, k) for k in ("new_24h", "new_48h", "new_7d")}}
         stid = zc.get("synoptic_wind")
         if stid and stid in wind:
             w = synoptic.latest_wind(wind[stid]["series"], now, config.SYNOPTIC_WIND_MAX_AGE_MIN)
             if w:
                 z["wind"] = dict(w, stid=stid, station=wind[stid]["name"], elev_ft=wind[stid]["elev_ft"])
         print(f'  Synoptic {z["name"]}: wind {z["wind"] and (z["wind"]["speed_mph"], z["wind"]["gust_mph"], z["wind"]["dir"])}'
-              + (f', new snow 24h {z["synoptic"]["new_24h"]}" vs SNOTEL {z.get("snotel", z)["new_24h"]}"' if z["synoptic"] else ""))
+              + (f', new snow 24h {z["synoptic"]["new_24h"]}" vs SNOTEL {z.get("snotel", z)["new_24h"]}"' if z["synoptic"] else "")
+              + (f', boards 24h/7d {z["board"]["new_24h"]}"/{z["board"]["new_7d"]}"' if z["board"] else ""))
+
+
+COMPARE_COLUMNS = ("time_utc,zone,snotel_24h,synoptic_24h,snotel_48h,synoptic_48h,"
+                   "snotel_7d,synoptic_7d,synoptic_stations_reporting,"
+                   "board_24h,board_48h,board_7d,boards_reporting")
 
 
 def log_comparison(zones, path, now):
-    """Append Synoptic vs SNOTEL new snow to a CSV, at most every
-    SYNOPTIC_COMPARE_EVERY_HOURS, for deciding whether to switch a zone.
-    Returns True if rows were added."""
-    rows = [z for z in zones if z.get("synoptic")]
+    """Append new-snow numbers from every source to a CSV, at most every
+    SYNOPTIC_COMPARE_EVERY_HOURS, for deciding whether to switch a zone:
+    SNOTEL (depth), Synoptic on-mountain depth, and Synoptic snow boards
+    (measured new snow). A blank cell = that source has nothing for the zone.
+    Returns True if rows were added.
+    """
+    rows = [z for z in zones if z.get("synoptic") or z.get("board")]
     if not rows:
         return False
     if path.exists():
-        last = path.read_text().strip().splitlines()[-1].split(",")[0]
+        lines = path.read_text().strip().splitlines()
+        if lines[0] != COMPARE_COLUMNS:
+            # Older file with fewer columns: pad its rows so the CSV stays rectangular.
+            extra = COMPARE_COLUMNS.count(",") - lines[0].count(",")
+            path.write_text("\n".join([COMPARE_COLUMNS] + [l + "," * extra for l in lines[1:]]) + "\n")
+            lines = path.read_text().strip().splitlines()
+        last = lines[-1].split(",")[0]
         if last != "time_utc" and (now - datetime.fromisoformat(last)).total_seconds() < \
                 config.SYNOPTIC_COMPARE_EVERY_HOURS * 3600 - 600:   # 10 min slack for run timing
             return False
     else:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("time_utc,zone,snotel_24h,synoptic_24h,snotel_48h,synoptic_48h,"
-                        "snotel_7d,synoptic_7d,synoptic_stations_reporting\n")
+        path.write_text(COMPARE_COLUMNS + "\n")
     show = lambda v: "" if v is None else v
     with path.open("a") as f:
         for z in rows:
-            sn, sy = z.get("snotel", z), z["synoptic"]
-            reporting = sum(1 for st in sy["stations"] if st["new_24h"] is not None)
-            f.write(f'{now.isoformat(timespec="minutes")},{z["id"]},'
-                    + ",".join(f'{show(sn[k])},{show(sy[k])}' for k in ("new_24h", "new_48h", "new_7d"))
-                    + f',{reporting}/{len(sy["stations"])}\n')
+            sn, sy, bd = z.get("snotel", z), z.get("synoptic") or {}, z.get("board") or {}
+            cells = [now.isoformat(timespec="minutes"), z["id"]]
+            for k in ("new_24h", "new_48h", "new_7d"):
+                cells += [show(sn[k]), show(sy.get(k))]
+            cells.append(f'{sum(1 for st in sy["stations"] if st["new_24h"] is not None)}/{len(sy["stations"])}'
+                         if sy else "")
+            cells += [show(bd.get(k)) for k in ("new_24h", "new_48h", "new_7d")]
+            cells.append(f'{sum(1 for st in bd["stations"] if st["new_24h"] is not None)}/{len(bd["stations"])}'
+                         if bd else "")
+            f.write(",".join(str(c) for c in cells) + "\n")
     return True
 
 
