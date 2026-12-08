@@ -833,7 +833,8 @@ function trackSection(z) {
   const md = d => new Date(d + "T12:00").toLocaleDateString([], { month: "short", day: "numeric" });
   const span = s => s.start === s.end ? md(s.start)
     : s.start.slice(0, 7) === s.end.slice(0, 7) ? `${md(s.start)}–${+s.end.slice(8)}` : `${md(s.start)}–${md(s.end)}`;
-  const storms = t.storms.map(s => `<li>${span(s)}: measured ${in1(s.measured_in)}${s.forecast_in
+  const by = s => s.measured_by === "boards" ? "snow boards" : "SNOTEL";
+  const storms = t.storms.map(s => `<li>${span(s)}: measured ${in1(s.measured_in)} <span class="meta">(${by(s)})</span>${s.forecast_in
       ? `, NWS forecast ${in1(s.forecast_in.NWS)}` : ` · <span class="meta">not scored: no forecast saved the day before</span>`}</li>`).join("");
   let body;
   if (t.scored < t.min_storms) {
@@ -846,8 +847,9 @@ function trackSection(z) {
       <details class="trd"><summary class="meta">Storms scored</summary><ul class="tr">${storms}</ul></details>`;
   }
   return `<h3>Forecast track record</h3>${body}
-    <p class="para meta">A storm = consecutive days with 1"+ measured each day, ${t.storm_min_in}"+ in all (SNOTEL,
-      this zone's stations). Each source's forecast from the day before the storm is compared with what fell.
+    <p class="para meta">Measured = this zone's snow boards (Synoptic) where they cover the whole storm, else
+      SNOTEL snow depth. A storm = consecutive days with 1"+ measured each day, ${t.storm_min_in}"+ in all. Each
+      source's forecast from the day before the storm is compared with what fell.
       Typical miss = average size of the error; bias = average over (+) or under (–).</p>`;
 }
 

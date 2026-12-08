@@ -4,10 +4,14 @@ forecast (state/forecasts/YYYY-MM-DD.json, from future_snow.save_snapshot)
 with the snow SNOTEL measured, per zone and per source (NWS and each
 Open-Meteo model).
 
-WHAT FELL, PER DAY: each zone's SNOTEL stations, counted the same way as
-the page's new-snow numbers (rises in smoothed depth of 2"+, so settling
-doesn't cancel snow), split into local calendar days by the hour each inch
-was added, and averaged across the zone's stations.
+WHAT FELL, PER DAY ("measured"): the zone's snow boards (Synoptic,
+measured new snow, saved per day in state/board_daily.json) where they
+have that day; otherwise the zone's SNOTEL stations, counted the same way
+as the page's new-snow numbers (rises in smoothed depth of 2"+, so
+settling doesn't cancel snow). Either way, split into local calendar days
+by the hour each inch was added and averaged across the zone's stations.
+Each storm is measured with ONE source: boards if they cover every day of
+the storm, else SNOTEL for all of it; the page says which.
 
 WHAT'S A STORM: a run of consecutive days with at least STORM_DAY_MIN_IN
 measured each day, totaling at least STORM_MIN_IN. Only finished storms
@@ -108,20 +112,30 @@ def forecast_for(snapshot, zone_id, storm):
     return totals
 
 
-def build(zone_id, depth_series, rise_segments, snapshots, tz_name, now):
-    """The zone's track record for the page."""
+def build(zone_id, depth_series, rise_segments, snapshots, tz_name, now, board_daily=None):
+    """The zone's track record for the page.
+
+    board_daily: {"2026-12-04": inches, ...} from the zone's snow boards.
+    """
     tz = ZoneInfo(tz_name)
     today = now.astimezone(tz).date()
-    daily = daily_measured(depth_series, rise_segments, tz)
+    snotel = daily_measured(depth_series, rise_segments, tz)
+    boards = {date.fromisoformat(d): v for d, v in (board_daily or {}).items()}
+    daily = {**snotel, **boards}       # storms are found on boards where available, else SNOTEL
     first_snap = min(snapshots) if snapshots else None
     # Only storms we could have a forecast for (starting after the first snapshot).
     storms = [s for s in find_storms(daily, today) if first_snap and s["start"] > first_snap]
     scored = []
     for s in storms:
+        days = [s["start"] + timedelta(days=i) for i in range((s["end"] - s["start"]).days + 1)]
+        if all(d in boards for d in days):
+            s["measured_in"], s["source"] = sum(boards[d] for d in days), "boards"
+        else:
+            s["measured_in"], s["source"] = sum(snotel.get(d, 0) for d in days), "SNOTEL"
         snap = snapshots.get(s["start"] - timedelta(days=1))
         fc = forecast_for(snap, zone_id, s) if snap else None
         scored.append({"start": s["start"].isoformat(), "end": s["end"].isoformat(),
-                       "measured_in": round(s["measured_in"], 1),
+                       "measured_in": round(s["measured_in"], 1), "measured_by": s["source"],
                        "forecast_in": {k: round(v, 1) for k, v in fc.items()} if fc else None})
     usable = [s for s in scored if s["forecast_in"]]
     sources = {}

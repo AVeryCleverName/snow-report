@@ -19,6 +19,7 @@ import urllib.parse              # build safe URLs (escapes spaces, commas, etc.
 import urllib.request            # make HTTP requests (download data)
 from datetime import datetime, timedelta, timezone
 from pathlib import Path         # nicer way to work with file paths
+from zoneinfo import ZoneInfo    # local days (America/Denver) for the track record
 
 import config                    # our own config.py, sitting next to this file
 import future_snow               # our own future_snow.py: the future-snow chart
@@ -39,6 +40,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "site" / "data.json"
 SNAPSHOTS = ROOT / "state" / "forecasts"   # one saved forecast per day
 COMPARE_LOG = ROOT / "state" / "synoptic_compare.csv"   # Synoptic vs SNOTEL new snow
+BOARD_DAILY = ROOT / "state" / "board_daily.json"        # measured board snow per zone per day
 
 # Bump this whenever the weather part of data.json changes shape, so a run
 # never reuses an old-format copy from the live site.
@@ -632,6 +634,41 @@ def synoptic_station(stid, info, mi):
             "flags": find_glitches(depth, [])}
 
 
+def board_rises(points):
+    """rise_segments for a snow board: rises of BOARD_MIN_RISE_IN count."""
+    saved, config.MIN_RISE_IN = config.MIN_RISE_IN, config.BOARD_MIN_RISE_IN
+    try:
+        return rise_segments(points)
+    finally:
+        config.MIN_RISE_IN = saved
+
+
+def board_series(info):
+    """A board's readings, one per hour, single-hour spikes removed."""
+    return synoptic.despike(synoptic.hourly(info["series"].get("snow_interval", [])) if info else [],
+                            config.MAX_HOURLY_JUMP_IN)
+
+
+def board_daily(series_list, tz, today):
+    """Measured board snow per complete local day, averaged across boards.
+
+    Only whole days: a board's first (partial) day in the fetched window and
+    today are left out. {date: inches}, for the forecast track record.
+    """
+    full = []
+    for pts in series_list:
+        if not pts:
+            continue
+        first = pts[0][0].astimezone(tz).date()
+        days = track_record.daily_measured([pts], board_rises, tz)
+        full.append({d: v for d, v in days.items() if first < d < today})
+    out = {}
+    for d in sorted({d for days in full for d in days}):
+        vals = [days[d] for days in full if d in days]
+        out[d.isoformat()] = round(sum(vals) / len(vals), 1)
+    return out
+
+
 def board_station(stid, info):
     """Measured new snow from one snow board (Synoptic "snow_interval").
 
@@ -639,15 +676,10 @@ def board_station(stid, info):
     cleared. Summing its rises (despiked, smoothed, at least
     BOARD_MIN_RISE_IN each) counts the snow and skips the clearings.
     """
-    board = synoptic.despike(synoptic.hourly(info["series"].get("snow_interval", [])) if info else [],
-                             config.MAX_HOURLY_JUMP_IN)
-    saved, config.MIN_RISE_IN = config.MIN_RISE_IN, config.BOARD_MIN_RISE_IN
-    try:
-        totals = {f"new_{h}": (round(sum(seg["inches"] for seg in rise_segments(since(board, hours))), 1)
-                               if len(since(board, hours)) >= 2 else None)
-                  for h, hours in (("24h", 24), ("48h", 48), ("7d", 168))}
-    finally:
-        config.MIN_RISE_IN = saved
+    board = board_series(info)
+    totals = {f"new_{h}": (round(sum(seg["inches"] for seg in board_rises(since(board, hours))), 1)
+                           if len(since(board, hours)) >= 2 else None)
+              for h, hours in (("24h", 24), ("48h", 48), ("7d", 168))}
     return {"stid": stid, "name": info["name"] if info else stid,
             "elev_ft": info["elev_ft"] if info else None,
             "updated": board[-1][0].isoformat() if board else None, "flags": [], **totals}
@@ -659,6 +691,8 @@ def add_synoptic(zones, now):
     Two requests in all, one after the other (the plan allows one at a
     time): a week of snow depth for every snow station, then a day of wind.
     If Synoptic fails, zones keep SNOTEL only and wind is left out.
+    Returns {zone_id: {date: board inches}} for the complete days in the
+    fetched week, for the track record ({} if Synoptic failed).
     For zones in SYNOPTIC_MAIN_ZONES, the main new-snow numbers switch to
     Synoptic (SNOTEL's are kept under "snotel" for the page).
     """
@@ -668,15 +702,16 @@ def add_synoptic(zones, now):
     wind_ids = [zc["synoptic_wind"] for zc in config.ZONES if zc.get("synoptic_wind")]
     for z in zones:
         z["synoptic"], z["board"], z["wind"], z["main_source"] = None, None, None, "SNOTEL"
+    daily = {}
     if not synoptic.token():
         print("Synoptic: SYNOPTIC_TOKEN not set, SNOTEL only")
-        return
+        return daily
     try:
         snow = synoptic.timeseries(snow_ids, ["snow_depth", "snow_interval"], 7 * 24 * 60) if snow_ids else {}
         wind = synoptic.timeseries(wind_ids, ["wind_speed", "wind_gust", "wind_direction"], 24 * 60)
     except Exception as err:
         print(f"::warning::Synoptic failed ({err}); SNOTEL only, no wind")
-        return
+        return daily
     for zc in config.ZONES:
         z = by_id[zc["id"]]
         if zc.get("synoptic_snow"):
@@ -691,6 +726,9 @@ def add_synoptic(zones, now):
                 z["stations_away"] = None     # on-mountain now: no "nearby stations" marker
         if zc.get("synoptic_board"):
             boards = [board_station(b, snow.get(b)) for b in zc["synoptic_board"]]
+            tz = ZoneInfo(config.TIMEZONE)
+            daily[zc["id"]] = board_daily([board_series(snow.get(b)) for b in zc["synoptic_board"]],
+                                          tz, now.astimezone(tz).date())
             z["board"] = {"stations": boards,
                           **{k: average(boards, k) for k in ("new_24h", "new_48h", "new_7d")}}
         stid = zc.get("synoptic_wind")
@@ -704,6 +742,7 @@ def add_synoptic(zones, now):
         print(f'  Synoptic {z["name"]}: wind {z["wind"] and (z["wind"]["speed_mph"], z["wind"]["gust_mph"], z["wind"]["dir"])}'
               + (f', new snow 24h {z["synoptic"]["new_24h"]}" vs SNOTEL {z.get("snotel", z)["new_24h"]}"' if z["synoptic"] else "")
               + (f', boards 24h/7d {z["board"]["new_24h"]}"/{z["board"]["new_7d"]}"' if z["board"] else ""))
+    return daily
 
 
 COMPARE_COLUMNS = ("time_utc,zone,snotel_24h,synoptic_24h,snotel_48h,synoptic_48h,"
@@ -760,23 +799,33 @@ def build_report():
     hourly = fetch_hourly(triplets, start, now)
     medians = fetch_swe_medians(triplets, now)
 
-    zones = []
-    snapshots = track_record.load_snapshots(SNAPSHOTS)
+    zones, depths = [], {}
     for zone in config.ZONES:
         stations = [
             analyze_station(s, hourly.get(s["triplet"], {}), medians.get(s["triplet"]), now)
             for s in zone["stations"]
         ]
         zones.append(build_zone(zone, stations, now))
-        zones[-1]["track"] = track_record.build(zone["id"], [s["_depth"] for s in stations],
-                                                rise_segments, snapshots, config.TIMEZONE, now)
+        depths[zone["id"]] = [s["_depth"] for s in stations]
         for s in stations:
             for key in ("_week", "_depth", "_temp"):
                 del s[key]      # internal only; don't put it in data.json
 
-    add_synoptic(zones, datetime.now(timezone.utc))
+    fresh = add_synoptic(zones, datetime.now(timezone.utc))
+
+    # Forecast track record. "Measured" = snow-board totals where saved,
+    # else SNOTEL depth-based. Complete board days are kept in
+    # state/board_daily.json, since each run only fetches the last 7 days.
+    boards = json.loads(BOARD_DAILY.read_text()) if BOARD_DAILY.exists() else {}
+    for zid, days in fresh.items():
+        boards.setdefault(zid, {}).update(days)
+    snapshots = track_record.load_snapshots(SNAPSHOTS)
+    for z in zones:
+        z["track"] = track_record.build(z["id"], depths[z["id"]], rise_segments, snapshots,
+                                        config.TIMEZONE, now, boards.get(z["id"], {}))
 
     return {
+        "_board_daily": boards,      # saved to state/ by the main block, not to data.json
         "generated": datetime.now(timezone.utc).isoformat(),
         "season_start": start.date().isoformat(),
         "zones": zones,
@@ -866,6 +915,13 @@ if __name__ == "__main__":
                 # matched nothing (a sign the name pattern or box is off).
                 print(f'  {r["name"]}: {r["label"]} ({r["segments"]} condition segments, '
                       f'{len(r["events"])} events, camera: {r["camera"]["name"] if r["camera"] else "none"})')
+
+    boards = report.pop("_board_daily", None)
+    if boards is not None:
+        text = json.dumps({z: dict(sorted(d.items())) for z, d in sorted(boards.items())}, indent=1) + "\n"
+        if not BOARD_DAILY.exists() or BOARD_DAILY.read_text() != text:
+            BOARD_DAILY.write_text(text)
+            print(f"Updated {BOARD_DAILY.relative_to(ROOT)}")
 
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT.write_text(json.dumps(report, indent=2))
