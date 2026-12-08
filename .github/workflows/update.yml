@@ -60,8 +60,8 @@ jobs:
   build:
     runs-on: ubuntu-latest          # a fresh Linux machine, thrown away afterward
     steps:
-      - uses: actions/checkout@v4             # copy your repo onto the machine
-      - uses: actions/setup-python@v5         # install Python
+      - uses: actions/checkout@v7             # copy your repo onto the machine
+      - uses: actions/setup-python@v7         # install Python
         with:
           python-version: "3.12"
       - name: Fetch snow data and road status
@@ -127,7 +127,7 @@ jobs:
             git commit -m "Update state (alerts, forecast snapshot, or keepalive)"
             git pull --rebase && git push
           fi
-      - uses: actions/upload-pages-artifact@v3  # bundle the site/ folder
+      - uses: actions/upload-pages-artifact@v5  # bundle the site/ folder
         with:
           path: site
 
@@ -139,7 +139,7 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4         # publish the bundle to Pages
+        uses: actions/deploy-pages@v5         # publish the bundle to Pages
       - name: Ping Healthchecks.io
         # Dead-man's switch: Healthchecks.io emails you if these pings stop
         # (runs stopped, or every run failing). Only reached when the build
