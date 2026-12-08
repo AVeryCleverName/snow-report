@@ -15,6 +15,9 @@ ZONES = [
         # NWS forecast location: the Snowbird station (the zone's base station).
         "forecast_point": {"lat": 40.5691, "lon": -111.6585},
         "name": "Little Cottonwood",
+        # Lowest lift-served base in the zone, for the snow-level check
+        # ("rain possible at base"). Snowbird; Alta's base is 8,530 ft.
+        "resort_base_ft": 7760,
         "short": "LCC",
         "stations": [
             # "triplet" is how NRCS identifies a station: ID:STATE:NETWORK
@@ -33,6 +36,7 @@ ZONES = [
         # NWS forecast location: the Brighton station (the zone's base station).
         "forecast_point": {"lat": 40.5994, "lon": -111.5817},
         "name": "Big Cottonwood",
+        "resort_base_ft": 7988,       # Solitude; Brighton's base is 8,755 ft
         "short": "BCC",
         "stations": [
             {"triplet": "366:UT:SNTL", "name": "Brighton", "elev_ft": 8790, "base": True},
@@ -47,6 +51,7 @@ ZONES = [
         # NWS forecast location: the Thaynes Canyon station (the zone's base station).
         "forecast_point": {"lat": 40.6235, "lon": -111.5332},
         "name": "Park City",
+        "resort_base_ft": 6800,       # Park City Mountain (Mountain Village and Canyons Village)
         "short": "Park City",
         "stations": [
             {"triplet": "814:UT:SNTL", "name": "Thaynes Canyon", "elev_ft": 9260, "base": True},
@@ -74,6 +79,7 @@ ZONES = [
         "grid": "SLC/104,195",
         "forecast_point": {"lat": 41.197, "lon": -111.857},
         "name": "Snowbasin",
+        "resort_base_ft": 6450,
         # Shown under the zone's Snowpack heading.
         # Marked under the zone's name in the table header, so it's clear at a
         # glance that its snow numbers come from stations 12-17 miles away.
@@ -313,6 +319,11 @@ ROAD_CLOSURE_ROADS = ["sr210", "sr190", "sr226"]
 # STALE_HOURS in site/index.html, which shows the page's stale banner.
 SNOW_STALE_HOURS = 3
 ROAD_STALE_MINUTES = 30
+
+# Snow level (NWS): the height where snow turns to rain. A forecast day is
+# flagged "rain possible at base" when, during hours with at least this much
+# precipitation forecast, the snow level is above the zone's resort_base_ft.
+SNOW_LEVEL_MIN_QPF_IN = 0.001  # per hour: any precipitation (NWS spreads light snow thin, ~0.005"/h)
 
 # --- Synoptic (synoptic.py): on-mountain snow and ridge-top wind -------------
 # New snow from on-mountain stations (each zone's "synoptic_snow") is shown

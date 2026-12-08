@@ -101,6 +101,9 @@ def fetch_grid_url(url):
         "qpf_in": {t: mm * MM_TO_IN for t, mm in
                    to_hourly(grid["quantitativePrecipitation"]["values"], spread=True).items()},
         "sky_pct": to_hourly(grid["skyCover"]["values"]),
+        # Snow level: the height (m -> ft) where snow turns to rain.
+        "snow_level_ft": {t: m * M_TO_FT for t, m in
+                          to_hourly((grid.get("snowLevel") or {}).get("values", [])).items()},
     }
 
 
@@ -135,7 +138,25 @@ def daytime_cloud(sky, hours_list, tz, daytime):
     return round(sum(vals) / len(vals)) if vals else None
 
 
-def daily_summary(fc, tz_name, days, daytime):
+def snow_level_day(fc, hours, base_ft, min_qpf):
+    """Snow level on one day, judged only in hours with precipitation.
+
+    Returns {"wet_max_ft", "wet_min_ft", "rain_at_base"}, or None when NWS
+    gives no snow level for that day. With no wet hours the heights are None
+    and nothing is flagged: a high snow level only matters if it's
+    precipitating.
+    """
+    levels = fc.get("snow_level_ft", {})
+    have = [t for t in hours if t in levels]
+    if not have:
+        return None
+    wet = [levels[t] for t in have if fc["qpf_in"].get(t, 0) >= min_qpf]
+    top = round(max(wet), -2) if wet else None
+    return {"wet_max_ft": top, "wet_min_ft": round(min(wet), -2) if wet else None,
+            "rain_at_base": bool(wet) and base_ft is not None and max(wet) > base_ft}
+
+
+def daily_summary(fc, tz_name, days, daytime, base_ft=None, min_qpf=0.01):
     """One row per local calendar day: high, low, snowfall, daytime cloud cover."""
     tz = ZoneInfo(tz_name)
     today = datetime.now(tz).date()
@@ -154,6 +175,7 @@ def daily_summary(fc, tz_name, days, daytime):
             # None (not 0) when NWS has no snowfall forecast that far out.
             "snow_in": round(sum(fc["snow_in"][t] for t in snow_hours), 1) if snow_hours else None,
             "cloud_pct": daytime_cloud(fc["sky_pct"], hours, tz, daytime),
+            "snow_level": snow_level_day(fc, hours, base_ft, min_qpf),
         })
     return rows
 

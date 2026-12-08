@@ -256,6 +256,8 @@
   .snow.small td:not(:first-child) { font-size: 16px; }
   .rng { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
   .wspd { font-size: 17px; font-weight: 600; }
+  .rainbase { color: var(--warmtxt); font-weight: 600; }
+  p.rainbase { font-size: 13px; }
   .onmtn { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin: 8px 0 12px; }
   /* Watch-list card whose forecast isn't NWS (Banff): say so plainly. */
   .src { font-size: 12px; color: var(--muted); border-left: 3px solid var(--warn); padding-left: 8px; }
@@ -475,12 +477,27 @@ function forecastSection(z) {
   const rows = f.days.map((d, i) => `<tr>
       <td ${a("day", i)}>${dayName(d.date, i)}</td>
       <td ${a("temp", i)}>${d.high_f}° / ${d.low_f}°</td>
-      <td class="${d.snow_in >= 1 ? "snowy" : ""}" ${a("snow", i)}>${snowAmt(d.snow_in)}</td>
+      <td class="${d.snow_in >= 1 ? "snowy" : ""}" ${a("snow", i)}>${snowAmt(d.snow_in)}${slNote(d.snow_level)}</td>
       <td ${a("cloud", i)}>${d.cloud_pct == null ? "–" : d.cloud_pct + "%"}</td></tr>`).join("");
   const total = f.days.reduce((sum, d) => sum + (d.snow_in || 0), 0);
+  const wetDays = f.days.filter(d => d.snow_level && d.snow_level.rain_at_base);
+  const rainNote = wetDays.length
+    ? `<p class="para rainbase">Rain possible at base (${feet(z.resort_base_ft)}): ${wetDays.map(d =>
+        `${dayName(d.date, f.days.indexOf(d))} (snow level up to ${feet(d.snow_level.wet_max_ft)})`).join(", ")}</p>` : "";
   return `<h3>7-day forecast · ${snowAmt(total)} total</h3>
-    <div class="meta">NWS grid ${feet(f.grid_elev_ft)} · ${z.base.station} station ${feet(z.base.elev_ft)}</div>
-    <table class="fc"><tr><th>Day</th><th>High / Low</th><th>Snow</th><th>Daytime clouds</th></tr>${rows}</table>`;
+    <div class="meta">NWS grid ${feet(f.grid_elev_ft)} · ${z.base.station} station ${feet(z.base.elev_ft)}${
+      z.resort_base_ft ? ` · resort base ${feet(z.resort_base_ft)}` : ""}</div>
+    <table class="fc"><tr><th>Day</th><th>High / Low</th><th>Snow</th><th>Daytime clouds</th></tr>${rows}</table>
+    ${rainNote}
+    <p class="para meta">SL = NWS snow level (where snow turns to rain) during hours with precipitation.</p>`;
+}
+
+// Snow level under a day's snow amount: only on days with precipitation.
+function slNote(sl) {
+  if (!sl || sl.wet_max_ft == null) return "";
+  const k = v => (v / 1000).toFixed(1) + "k";
+  const txt = sl.wet_min_ft === sl.wet_max_ft ? k(sl.wet_max_ft) : `${k(sl.wet_min_ft)}–${k(sl.wet_max_ft)}`;
+  return `<span class="note ${sl.rain_at_base ? "rainbase" : ""}">SL ${txt}${sl.rain_at_base ? "<br>rain possible at base" : ""}</span>`;
 }
 
 function qualitySection(z) {
@@ -1181,10 +1198,18 @@ function cellInfo(k, z, day) {
       temp: `<li>High ${d.high_f}° / low ${d.low_f}°<br><span class="meta">warmest and coldest NWS hourly
         temperatures that day (local midnight to midnight)</span></li>`,
       snow: `<li>Snow ${snowAmt(d.snow_in)}<br><span class="meta">${d.snow_in == null
-        ? "NWS isn't forecasting snowfall this far out" : "NWS hourly snowfall added up for that day"}</span></li>`,
+        ? "NWS isn't forecasting snowfall this far out" : "NWS hourly snowfall added up for that day"}</span></li>${slInfo(d.snow_level)}`,
       cloud: `<li>Clouds ${d.cloud_pct == null ? "–" : d.cloud_pct + "%"}<br><span class="meta">average NWS sky
         cover, 9 AM to 4 PM (when sun can warm the snow)</span></li>`,
     };
+    function slInfo(sl) {
+      if (!sl) return "";
+      if (sl.wet_max_ft == null) return `<li>Snow level: no precipitation forecast that day</li>`;
+      return `<li>Snow level ${feet(sl.wet_min_ft)}–${feet(sl.wet_max_ft)}${sl.rain_at_base
+        ? ` · <span class="rainbase">rain possible at base</span>` : ""}<br><span class="meta">NWS snow level
+        (where snow turns to rain) in the hours with precipitation. ${z.name}'s lowest resort base is
+        ${feet(z.resort_base_ft)}; above that, the base may get rain.</span></li>`;
+    }
     const col = k.slice(3);
     return [`${z.name} · ${dayName(d.date, day)}`,
       `${KIND.fc}<ul>${col === "day" ? lines.temp + lines.snow + lines.cloud : lines[col]}</ul>

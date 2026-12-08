@@ -395,11 +395,13 @@ def fetch_zone_forecast(zone):
         return None
 
 
-def summarize_zone_forecast(fc):
-    """Daily rows, outlooks, and horizon check from the raw forecast."""
+def summarize_zone_forecast(fc, base_ft=None):
+    """Daily rows, outlooks, and horizon check from the raw forecast.
+    base_ft: the zone's resort base, for the snow-level flag."""
     if fc is None:
         return None
-    days = nws.daily_summary(fc, config.TIMEZONE, config.FORECAST_DAYS, config.DAYTIME_HOURS)
+    days = nws.daily_summary(fc, config.TIMEZONE, config.FORECAST_DAYS, config.DAYTIME_HOURS,
+                             base_ft, config.SNOW_LEVEL_MIN_QPF_IN)
     return {
         "grid_elev_ft": fc["grid_elev_ft"],
         "updated": fc["updated"],
@@ -600,7 +602,8 @@ def build_zone(zone, stations, now):
         "pct_median": pct,
         "pct_from": pct_from,
         "quality": quality,
-        "forecast": summarize_zone_forecast(fc),
+        "forecast": summarize_zone_forecast(fc, zone.get("resort_base_ft")),
+        "resort_base_ft": zone.get("resort_base_ft"),
         "chart": chart_data(base, fc, now),
         # Models are adjusted to the base station's height, at its location.
         "future": future_snow.build(fc, zone["forecast_point"]["lat"], zone["forecast_point"]["lon"],
