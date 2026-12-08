@@ -257,6 +257,9 @@
   .rng { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
   .wspd { font-size: 17px; font-weight: 600; }
   .rainbase { color: var(--warmtxt); font-weight: 600; }
+  ul.tr { margin: 4px 0 6px; padding-left: 18px; font-size: 13px; }
+  details.trd { background: none; margin: 4px 0; }
+  details.trd summary { padding: 4px 0; font-weight: 400; }
   p.rainbase { font-size: 13px; }
   .onmtn { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin: 8px 0 12px; }
   /* Watch-list card whose forecast isn't NWS (Banff): say so plainly. */
@@ -820,6 +823,31 @@ const ROAD_NOTES = {
     or <a href="https://cottonwoodcanyons.udot.utah.gov/" target="_blank" rel="noopener">UDOT Cottonwood Canyons</a>.`,
 };
 
+// ---- Forecast track record: saved forecasts vs. what SNOTEL measured ----
+function trackSection(z) {
+  const t = z.track;
+  if (!t || !t.since) return "";
+  const md = d => new Date(d + "T12:00").toLocaleDateString([], { month: "short", day: "numeric" });
+  const span = s => s.start === s.end ? md(s.start)
+    : s.start.slice(0, 7) === s.end.slice(0, 7) ? `${md(s.start)}–${+s.end.slice(8)}` : `${md(s.start)}–${md(s.end)}`;
+  const storms = t.storms.map(s => `<li>${span(s)}: measured ${in1(s.measured_in)}${s.forecast_in
+      ? `, NWS forecast ${in1(s.forecast_in.NWS)}` : ` · <span class="meta">not scored: no forecast saved the day before</span>`}</li>`).join("");
+  let body;
+  if (t.scored < t.min_storms) {
+    body = `<p class="para"><b>Not enough storms yet</b> <span class="meta">(${t.scored} of ${t.min_storms}
+      storms of ${t.storm_min_in}"+ scored since ${md(t.since)})</span></p>${storms ? `<ul class="tr">${storms}</ul>` : ""}`;
+  } else {
+    const rows = Object.entries(t.sources).map(([name, e]) => `<tr><td>${name}</td><td>${in1(e.mae_in)}</td>
+      <td>${e.bias_in > 0 ? "+" : ""}${in1(e.bias_in)}</td><td>${e.storms}</td></tr>`).join("");
+    body = `<table class="fc"><tr><th>Source</th><th>Typical miss</th><th>Bias</th><th>Storms</th></tr>${rows}</table>
+      <details class="trd"><summary class="meta">Storms scored</summary><ul class="tr">${storms}</ul></details>`;
+  }
+  return `<h3>Forecast track record</h3>${body}
+    <p class="para meta">A storm = consecutive days with 1"+ measured each day, ${t.storm_min_in}"+ in all (SNOTEL,
+      this zone's stations). Each source's forecast from the day before the storm is compared with what fell.
+      Typical miss = average size of the error; bias = average over (+) or under (–).</p>`;
+}
+
 // ---- Synoptic: ridge wind and on-mountain snow (zone details) ----
 function windSection(z) {
   const w = z.wind;
@@ -1029,6 +1057,7 @@ function render() {
         ${tempChart(z)}
         ${futureSection(z.future, z.id)}
         ${forecastSection(z)}
+        ${trackSection(z)}
         ${windSection(z)}
         <h3>Snowpack</h3>
         ${z.note ? `<p class="para meta">${z.note}</p>` : ""}

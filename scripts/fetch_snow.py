@@ -26,6 +26,7 @@ import nws                       # our own nws.py: National Weather Service fore
 import openmeteo                 # our own openmeteo.py: long-range model snowfall
 import roads                     # our own roads.py: UDOT road status
 import synoptic                  # our own synoptic.py: on-mountain snow and ridge wind
+import track_record              # our own track_record.py: forecast vs. what fell
 
 AWDB_URL = "https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/data"
 
@@ -757,12 +758,15 @@ def build_report():
     medians = fetch_swe_medians(triplets, now)
 
     zones = []
+    snapshots = track_record.load_snapshots(SNAPSHOTS)
     for zone in config.ZONES:
         stations = [
             analyze_station(s, hourly.get(s["triplet"], {}), medians.get(s["triplet"]), now)
             for s in zone["stations"]
         ]
         zones.append(build_zone(zone, stations, now))
+        zones[-1]["track"] = track_record.build(zone["id"], [s["_depth"] for s in stations],
+                                                rise_segments, snapshots, config.TIMEZONE, now)
         for s in stations:
             for key in ("_week", "_depth", "_temp"):
                 del s[key]      # internal only; don't put it in data.json
