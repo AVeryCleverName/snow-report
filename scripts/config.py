@@ -10,9 +10,12 @@
 ZONES = [
     {
         "id": "lcc",
+        # "short" is the name in the comparison table's header on a phone,
+        # where four full names don't fit.
         # NWS forecast location: the Snowbird station (the zone's base station).
         "forecast_point": {"lat": 40.5691, "lon": -111.6585},
         "name": "Little Cottonwood",
+        "short": "LCC",
         "stations": [
             # "triplet" is how NRCS identifies a station: ID:STATE:NETWORK
             # "base": True marks the station whose depth is shown as the zone's base.
@@ -25,6 +28,7 @@ ZONES = [
         # NWS forecast location: the Brighton station (the zone's base station).
         "forecast_point": {"lat": 40.5994, "lon": -111.5817},
         "name": "Big Cottonwood",
+        "short": "BCC",
         "stations": [
             {"triplet": "366:UT:SNTL", "name": "Brighton", "elev_ft": 8790, "base": True},
             {"triplet": "628:UT:SNTL", "name": "Mill-D North", "elev_ft": 8940},
@@ -35,12 +39,43 @@ ZONES = [
         # NWS forecast location: the Thaynes Canyon station (the zone's base station).
         "forecast_point": {"lat": 40.6235, "lon": -111.5332},
         "name": "Park City",
+        "short": "Park City",
         "stations": [
             {"triplet": "814:UT:SNTL", "name": "Thaynes Canyon", "elev_ft": 9260, "base": True},
             {"triplet": "856:UT:SNTL", "name": "Parleys Upper", "elev_ft": 8330},
         ],
     },
+    {
+        "id": "snowbasin",
+        # No SNOTEL station at Snowbasin itself (base 6,450 ft, summit 9,570),
+        # so the forecast comes from the resort and the snow from the nearest
+        # two stations on the same Wasatch crest, one north and one south.
+        # "grid" pins the NWS forecast to one mid-mountain cell (7,598 ft,
+        # around the Needles/John Paul lifts) instead of looking it up from
+        # forecast_point. forecast_point is that cell's center, used for the
+        # weather models.
+        "grid": "SLC/104,195",
+        "forecast_point": {"lat": 41.197, "lon": -111.857},
+        "name": "Snowbasin",
+        # Shown under the zone's Snowpack heading.
+        # Marked under the zone's name in the table header, so it's clear at a
+        # glance that its snow numbers come from stations 12-17 miles away.
+        "stations_away": "nearby stations",
+        "note": "No SNOTEL station at Snowbasin: snow is from the nearest two, "
+                "Ben Lomond Peak (11.9 mi north) and Farmington (16.9 mi south).",
+        "short": "Snow\u00adbasin",   # \u00ad: may break as "Snow-basin" on the smallest phones
+        "stations": [
+            # 11.9 miles north, above North Ogden. Closest station at a
+            # similar height, so it's the base.
+            {"triplet": "332:UT:SNTL", "name": "Ben Lomond Peak", "elev_ft": 7690, "base": True},
+            # 16.9 miles south, above Farmington.
+            {"triplet": "474:UT:SNTL", "name": "Farmington", "elev_ft": 7920},
+            # Not used: Powder Mountain (8,490 ft, 11.9 mi) sits east of the
+            # crest and only started in 2021, so it has no 30-year median.
+        ],
+    },
 ]
+
 
 # Glitch-detection thresholds (inches). Tweak these if you get false alarms.
 MAX_HOURLY_JUMP_IN = 8      # depth change bigger than this in 1 hour = suspicious
@@ -104,6 +139,22 @@ WATCH_LIST = [
     {"id": "bigsky", "name": "Big Sky", "region": "Montana",
      "grid": "TFX/81,41", "lat": 45.28, "lon": -111.435, "tz": "America/Denver",
      "base_ft": 7500, "summit_ft": 11166},
+    {"id": "snowmass", "name": "Aspen Snowmass", "region": "Colorado",
+     "grid": "GJT/152,102", "lat": 39.185, "lon": -106.941, "tz": "America/Denver",
+     "base_ft": 8104, "summit_ft": 12510},       # Snowmass mountain; cell is 9,836 ft (next one up is 11,198)
+    # NWS doesn't cover Canada. Instead of an NWS grid cell, "model" names
+    # an Open-Meteo model to use as the main forecast: gem_seamless is
+    # Environment Canada's own GEM model (the one its forecasters start
+    # from), at elev_ft, near Sunshine Village. It's raw model output with
+    # no forecaster review, and the page says so.
+    {"id": "sunshine", "name": "Banff Sunshine", "region": "Alberta, Canada",
+     "model": "gem_seamless", "model_label": "GEM", "source": "Environment Canada GEM model (via Open-Meteo)",
+     "elev_ft": 7200, "lat": 51.078, "lon": -115.772, "tz": "America/Edmonton",
+     "base_ft": 5440, "summit_ft": 8954,
+     # Storm alerts (alerts.py) are opt-in here: a single raw model false-alarms
+     # more than an NWS forecast. Set to True to get the 12"/3-day alert for it.
+     # (Every other resort alerts unless it says "alerts": False.)
+     "alerts": False},
 ]
 
 # --- Alerts (ntfy push notifications) ----------------------------------------
@@ -192,6 +243,25 @@ ROADS = {
          "exclude": r"Guardsman",
          "camera_near": (40.62, -111.60)},            # Solitude
     ],
+    "snowbasin": [
+        # Snowbasin's own access road, from Trappers Loop up to the resort.
+        {"id": "sr226", "name": "SR-226 Snowbasin Rd",
+         "match": r"\b(SR|UT|State Route)[- ]?226\b|Snow ?basin",
+         "bbox": (41.19, -111.88, 41.24, -111.80),
+         "camera_near": (41.21, -111.84)},
+        # Trappers Loop: I-84 at Mountain Green north to Huntsville. The way
+        # in from Salt Lake.
+        {"id": "sr167", "name": "SR-167 Trappers Loop",
+         "match": r"\b(SR|UT|State Route)[- ]?167\b|Trappers? Loop",
+         "bbox": (41.13, -111.84, 41.27, -111.74),
+         "camera_near": (41.18, -111.79)},          # near the summit
+        # Ogden Canyon: Ogden up to Pineview Reservoir. The box stops short
+        # of Huntsville so SR-39 east toward Monte Cristo isn't counted.
+        {"id": "sr39", "name": "SR-39 Ogden Canyon",
+         "match": r"\b(SR|UT|State Route)[- ]?39\b|Ogden Canyon",
+         "bbox": (41.21, -111.96, 41.28, -111.80),
+         "camera_near": (41.245, -111.88)},
+    ],
     "pc": [
         {"id": "i80", "name": "I-80 Parleys",
          "match": r"\bI[- ]?80\b|Interstate 80|Parleys",
@@ -209,7 +279,7 @@ ROADS = {
 # when the road reopens). Uses the same Gmail secrets as the storm alerts.
 # Set to False to turn off.
 ROAD_CLOSURE_EMAIL = True
-ROAD_CLOSURE_ROADS = ["sr210", "sr190"]
+ROAD_CLOSURE_ROADS = ["sr210", "sr190", "sr226"]
 
 # Stale-data emails (scripts/health.py): one email when the page's data is
 # older than this, one more when it's fresh again. SNOW_STALE_HOURS matches

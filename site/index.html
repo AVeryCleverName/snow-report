@@ -43,6 +43,30 @@
   th a::after { content: " ›"; color: var(--muted); }
   td:first-child, th:first-child { text-align: left; color: var(--muted); font-size: 13px; padding-left: 12px; width: 26%; }
   tr:last-child td { border-bottom: 0; }
+  /* Zone names: full on wide screens, short (LCC, BCC) on a phone, where
+     four names and four columns of numbers have to share ~390px. */
+  th .short { display: none; }
+  /* "nearby stations" under a zone whose SNOTEL stations aren't at the resort */
+  th .away { display: block; font-size: 10px; font-weight: 600; color: var(--warn); line-height: 1.15; margin-top: 2px; }
+  @media (max-width: 520px) {
+    th .full { display: none; }
+    th .short { display: inline; }
+    th { font-size: 12px; letter-spacing: -.01em; }
+    th a::after { content: none; }             /* no room for " ›": a dotted underline marks the link */
+    th a { text-decoration: underline dotted var(--muted); text-underline-offset: 3px; }
+    th, td { padding: 9px 2px; }
+    td:first-child, th:first-child { width: 21%; padding-left: 10px; font-size: 12px; }
+    .snow td:not(:first-child) { font-size: 17px; }
+    .snow.small td:not(:first-child) { font-size: 15px; }
+    #compare .chip { font-size: 11px; padding: 2px 4px; letter-spacing: -.01em; }
+    td:last-child { padding-right: 6px; }      /* keep chips off the card's edge */
+    #compare .note { font-size: 9.5px; overflow-wrap: anywhere; }
+  }
+  @media (max-width: 360px) {                  /* oldest/smallest phones (320px) */
+    #compare .chip { font-size: 10px; padding: 2px 3px; letter-spacing: -.02em; }
+    td:first-child, th:first-child { width: 20%; padding-left: 8px; }
+    .snow td:not(:first-child) { font-size: 16px; }
+  }
   /* Each snow row highlights its own leader: observed (Fell) with a solid
      fill, forecast (Coming) with a dashed outline. */
   .lead { background: var(--accent-soft); font-weight: 700; border-radius: 14px;
@@ -231,6 +255,11 @@
   .snow td:not(:first-child) { font-size: 18px; font-weight: 600; }
   .snow.small td:not(:first-child) { font-size: 16px; }
   .rng { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
+  /* Watch-list card whose forecast isn't NWS (Banff): say so plainly. */
+  .src { font-size: 12px; color: var(--muted); border-left: 3px solid var(--warn); padding-left: 8px; }
+  .src b { color: var(--text); font-weight: 600; }
+  .srcchip { display: inline-block; font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 99px;
+             border: 1px solid var(--warn); color: var(--warn); }
   .most { outline: 2px dashed var(--accent); outline-offset: -5px; border-radius: 10px; color: var(--accent); }
 
   /* Stale-data banner: shown when data.json hasn't been regenerated in 3+ hours */
@@ -616,9 +645,10 @@ function futureSummary(f) {
   // Same rolling window as the card's "Next 72h" (from now, not calendar days).
   const s = f.summary;
   const through = new Date(s.through).toLocaleString([], { weekday: "short", hour: "numeric" });
-  const nws = s.nws_in == null ? "" : ` · NWS ${snowAmt(s.nws_in)}`;
+  const src = f.source || "NWS";
+  const nws = s.nws_in == null ? "" : ` · ${src} ${snowAmt(s.nws_in)}`;
   if (s.lo_in == null)
-    return `<p class="fsum"><b>Next ${s.hours}h: ${s.nws_in == null ? "–" : "NWS " + snowAmt(s.nws_in)}</b>
+    return `<p class="fsum"><b>Next ${s.hours}h: ${s.nws_in == null ? "–" : src + " " + snowAmt(s.nws_in)}</b>
       <span class="meta">(model range unavailable)</span></p>`;
   return `<p class="fsum"><b>Next ${s.hours}h: ${range(s.lo_in, s.hi_in)}</b>
     <span class="meta">(${s.agree ? "models agree" : "models disagree"})${nws} · through ${through}</span></p>`;
@@ -626,6 +656,7 @@ function futureSummary(f) {
 
 function futureSection(f, id, compact) {
   const names = f ? Object.values(f.model_names) : [];
+  const src = (f && f.source) || "NWS";     // "GEM" where NWS doesn't reach (Canada)
   // Nothing to draw if both NWS and every model are unavailable.
   if (!f || (!names.length && f.nws_in.every(v => v == null))) return "";
   const n = f.dates.length, conf = f.confident_days;
@@ -689,7 +720,7 @@ function futureSection(f, id, compact) {
   });
 
   const svg = `<svg class="fchart" viewBox="0 ${T - 22} ${W} ${B - T + 44}" role="img"
-      aria-label="Forecast snow, next ${n} days: NWS total ${snowAmt(f.nws_cum[last - 1])}">${s}</svg>`;
+      aria-label="Forecast snow, next ${n} days: ${src} total ${snowAmt(f.nws_cum[last - 1])}">${s}</svg>`;
   // Readout points: one per day, at the middle of its column (where its bar is).
   const spec = {
     vb: [0, T - 22, W, B - T + 44], y: [T - 20, B], start: 0,
@@ -702,9 +733,9 @@ function futureSection(f, id, compact) {
         const total = f.model_lo_cum[i] != null ? ` · models ${span1(f.model_lo_cum[i], f.model_hi_cum[i])}` : "";
         return `${KIND.fc}<div class="t">${day}</div>
           ${i >= conf ? `<div class="m">lower confidence</div>` : ""}
-          <div>NWS: ${in1(v)}</div>
+          <div>${src}: ${in1(v)}</div>
           <div>${modelRange(i === 0 ? "Rest of today" : shortDay(d, i), vals) || "Models: –"}</div>
-          <div class="m">Total so far: NWS ${in1(f.nws_cum[i])}${total}</div>`;
+          <div class="m">Total so far: ${src} ${in1(f.nws_cum[i])}${total}</div>`;
       } };
     }),
   };
@@ -713,13 +744,13 @@ function futureSection(f, id, compact) {
     ${futureSummary(f)}
     ${ichart("f-" + id, svg, spec, `Forecast snow, next ${n} days`)}
     <div class="legend">
-      <span><i class="lg-fbar"></i>NWS daily</span>
-      <span><i></i>NWS running total</span>
+      <span><i class="lg-fbar"></i>${src} daily</span>
+      <span><i></i>${src} running total</span>
       ${names.length ? `<span><i class="lg-band"></i>range of ${names.length} models</span>` : ""}
       <span class="hint"></span>
     </div>
     <p class="para meta">${names.length ? `Models: ${names.join(", ")} (via Open-Meteo), adjusted to ${f.place} ${feet(f.elev_ft)},
-      snow at ${f.ratio}:1.` : "Model forecasts unavailable right now."}${f.nws_grid_elev_ft && f.nws_grid_elev_ft !== f.elev_ft ? ` NWS grid ${feet(f.nws_grid_elev_ft)}.` : ""} Today = rest of today.</p>`;
+      snow at ${f.ratio}:1.` : "Model forecasts unavailable right now."}${src === "NWS" && f.nws_grid_elev_ft && f.nws_grid_elev_ft !== f.elev_ft ? ` NWS grid ${feet(f.nws_grid_elev_ft)}.` : ""} Today = rest of today.</p>`;
 }
 
 // ---- Roads (UDOT) ----
@@ -779,9 +810,9 @@ function renderWatch() {
     : `<b>Quiet out there</b><div class="sub">No watch-list resort has 1"+ forecast in the next 5 days</div>`;
 
   document.getElementById("watch").innerHTML = list.map((r, i) => {
-    const f = r.forecast;
+    const f = r.forecast, src = r.source || "NWS";
     if (!f) return `<div class="resort"><div class="rname">${r.name}</div>
-      <p class="meta">NWS forecast unavailable right now.</p></div>`;
+      <p class="meta">${src} forecast unavailable right now.</p></div>`;
     const o = f.outlook, a = o.after_snow;
     const days = f.days.map((d, j) => `<div>
         <span class="d">${j === 0 ? "Today" : new Date(d.date + "T12:00").toLocaleDateString([], { weekday: "short" })}</span><br>
@@ -794,13 +825,19 @@ function renderWatch() {
     const h = f.horizon;
     return `<div class="resort ${i === 0 && f.snow_total_in >= 1 ? "top" : ""}">
       <div class="rhead">
-        <div><div class="rname">${r.name}</div><div class="meta">${r.region}</div></div>
+        <div><div class="rname">${r.name}</div><div class="meta">${r.region}${src !== "NWS"
+          ? ` · <span class="srcchip">${src} model, not NWS</span>` : ""}</div></div>
         <div class="total">${snowAmt(f.snow_total_in)}<span class="meta">next 5 days</span></div>
       </div>
       <div class="days">${days}</div>
       <p class="para">${chip(o.label, true)}${o.sunny ? ' <span class="meta">☀ sunny: south slopes may crust</span>' : ""}</p>
       <p class="para meta">${note} · ${o.cloud_pct == null ? "–" : o.cloud_pct + "%"} daytime clouds</p>
-      <p class="para meta">NWS grid ${feet(f.grid_elev_ft)} · mid-mountain (base ${feet(r.base_ft)} → summit ${feet(r.summit_ft)})</p>
+      ${src === "NWS"
+        ? `<p class="para meta">NWS grid ${feet(f.grid_elev_ft)} · mid-mountain (base ${feet(r.base_ft)} → summit ${feet(r.summit_ft)})</p>`
+        : `<p class="para src"><b>Source: ${r.source_long}.</b> NWS doesn't cover Canada. Raw model output at
+           ${feet(f.grid_elev_ft)} (mid-mountain; base ${feet(r.base_ft)} → summit ${feet(r.summit_ft)}), no forecaster
+           review, snow at ${r.future ? r.future.ratio : 12}:1.${r.alerts === false
+           ? " Storm alerts are off for this resort (opt-in in config.py)." : ""}</p>`}
       ${futureSection(r.future, "w-" + r.id, true)}
       ${longRange(r.long_range)}
       ${h.suspect_hours > 0 ? `<p class="para warn" style="font-size:12px">⚠ NWS snowfall may be incomplete past day 3
@@ -873,7 +910,8 @@ function render() {
   const row = (k, cls, label, lead, hl, cell) => `<tr class="snow ${cls}"><td ${cellAttrs(k)}>${label}</td>${zones.map(z =>
     `<td class="${lead.zones.includes(z) ? hl : ""}" ${cellAttrs(k, z)}>${cell(z)}</td>`).join("")}</tr>`;
   let html = `<tr><th></th>${zones.map(z =>
-    `<th><a href="#zone-${z.id}" data-open="${z.id}">${z.name}${z.flagged ? " ⚠" : ""}</a></th>`).join("")}</tr>`;
+    `<th><a href="#zone-${z.id}" data-open="${z.id}" title="${z.name}"><span class="full">${z.name}</span><span class="short">${z.short || z.name}</span>${z.flagged ? " ⚠" : ""}</a>${z.stations_away
+      ? `<span class="away" title="${esc(z.note || "")}">${z.stations_away}</span>` : ""}</th>`).join("")}</tr>`;
 
   html += sec("fell", "✓ Fell", "measured at SNOTEL stations");
   html += row("fell24", "", "Last 24h", fell24, "lead", z => inches(z.new_24h));
@@ -922,6 +960,7 @@ function render() {
         ${futureSection(z.future, z.id)}
         ${forecastSection(z)}
         <h3>Snowpack</h3>
+        ${z.note ? `<p class="para meta">${z.note}</p>` : ""}
         ${sparkline(z.spark, z.id, z.stations.map(s => s.name))}
         <dl>
           ${bestRow("Fell 24h", "new_24h")}

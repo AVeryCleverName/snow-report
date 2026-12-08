@@ -118,10 +118,12 @@ def r1(v):
     return None if v is None else round(v, 1)
 
 
-def build(fc, lat, lon, tz_name, elev_ft, place, ratio=None):
+def build(fc, lat, lon, tz_name, elev_ft, place, ratio=None, source="NWS"):
     """Chart data for one place.
 
-    fc:      the raw NWS forecast from nws.py (or None if NWS is down)
+    fc:      the raw NWS forecast from nws.py (or None if NWS is down), or a
+             model forecast in the same shape (openmeteo.hourly_forecast)
+    source:  what fc is, for the page's labels: "NWS", or e.g. "GEM"
     elev_ft: height the models are adjusted to (station or grid elevation)
     place:   what that height is, e.g. "Snowbird station"
     """
@@ -189,6 +191,7 @@ def build(fc, lat, lon, tz_name, elev_ft, place, ratio=None):
         "summary": summary,
         "elev_ft": elev_ft,
         "place": place,
+        "source": source,      # the "nws_*" numbers come from this
         "ratio": ratio,
         "nws_grid_elev_ft": fc["grid_elev_ft"] if fc else None,
         "counted_from": now.isoformat(),

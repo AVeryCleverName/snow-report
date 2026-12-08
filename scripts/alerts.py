@@ -137,6 +137,15 @@ def three_day_total(resort):
     return f.get("alert_window_in") if f else None
 
 
+def forecaster(resort):
+    """Who made the forecast, for the alert text. Outside the US (Banff) it's
+    a raw model with no forecaster, so the alert says so."""
+    source = resort.get("source", "NWS")
+    if source == "NWS":
+        return "NWS"
+    return f'{resort.get("source_long", source)}, raw model output with no forecaster review,'
+
+
 def check(report, state):
     """Decide what to send. Returns the new state (a dict).
 
@@ -149,8 +158,11 @@ def check(report, state):
     new_state = dict(state)              # copy, so we can compare old vs new later
     for resort in report.get("watch", []):
         rid, total = resort["id"], three_day_total(resort)
+        if resort.get("alerts") is False:
+            print(f'{resort["name"]}: alerts off in config.py, skipping')
+            continue
         if total is None:
-            continue                     # NWS down for this resort: change nothing
+            continue                     # forecast down for this resort: change nothing
         entry = state.get(rid)
         # Older entries (before per-channel tracking) count as fully delivered.
         done = set(entry.get("channels", configured)) if entry else set()
@@ -164,7 +176,7 @@ def check(report, state):
             print(f'{resort["name"]}: {total:.1f}" — ALERT via {sorted(pending) or "nothing"}')
             delivered = notify(
                 title=f'{resort["name"]}: {total:.0f}" in the next 3 days',
-                message=(f'NWS forecasts {total:.1f}" at {f["grid_elev_ft"]:,} ft '
+                message=(f'{forecaster(resort)} forecasts {total:.1f}" at {f["grid_elev_ft"]:,} ft '
                          f'(mid-mountain) in the next 3 days. '
                          f'5-day total: {f["snow_total_in"]:.0f}".'),
                 channels=pending, tags="snowflake,mountain", priority="high",

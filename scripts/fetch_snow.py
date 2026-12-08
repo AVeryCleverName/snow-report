@@ -39,7 +39,7 @@ SNAPSHOTS = ROOT / "state" / "forecasts"   # one saved forecast per day
 
 # Bump this whenever the weather part of data.json changes shape, so a run
 # never reuses an old-format copy from the live site.
-DATA_VERSION = 4
+DATA_VERSION = 5
 
 
 # --- Step 1: download ----------------------------------------------------------
@@ -385,6 +385,8 @@ def fetch_zone_forecast(zone):
     """
     point = zone["forecast_point"]
     try:
+        if zone.get("grid"):                 # pinned to one grid cell (Snowbasin)
+            return nws.fetch_grid(zone["grid"])
         return nws.fetch_forecast(point["lat"], point["lon"])
     except Exception as err:
         print(f'  ! NWS forecast failed for {zone["name"]}: {err}')
@@ -439,15 +441,30 @@ def long_range(resort, elev_ft):
             "source": "Open-Meteo", "elev_ft": elev_ft}
 
 
+def fetch_resort_forecast(r):
+    """A watch-list resort's hourly forecast: its NWS grid cell, or, outside
+    the US, the Open-Meteo model named in config ("model"). Same shape
+    either way, so everything after this treats them alike."""
+    if r.get("model"):
+        return openmeteo.hourly_forecast(r["lat"], r["lon"], r["model"], r["elev_ft"],
+                                         r.get("snow_ratio") or config.FUTURE_SNOW_RATIO)
+    return nws.fetch_grid(r["grid"])
+
+
 def build_watch_list():
     """Forecast summary for each watch-list resort, most forecast snow first."""
     resorts = []
     for r in config.WATCH_LIST:
-        entry = {key: r[key] for key in ("id", "name", "region", "grid", "base_ft", "summit_ft")}
+        entry = {key: r.get(key) for key in ("id", "name", "region", "grid", "base_ft", "summit_ft")}
+        # Where the main forecast comes from: "NWS", or a model ("GEM") with
+        # a longer description for the card.
+        entry["source"] = r.get("model_label", "NWS")
+        entry["source_long"] = r.get("source", "National Weather Service")
+        entry["alerts"] = r.get("alerts", True)     # storm alerts on (see config.py)
         try:
-            fc = nws.fetch_grid(r["grid"])
+            fc = fetch_resort_forecast(r)
         except Exception as err:
-            print(f'  ! NWS forecast failed for {r["name"]}: {err}')
+            print(f'  ! {entry["source"]} forecast failed for {r["name"]}: {err}')
             entry["forecast"] = None
             resorts.append(entry)
             continue                       # skip to the next resort
@@ -461,12 +478,14 @@ def build_watch_list():
                                           config.QUALITY_SNOWFALL_MIN_IN)["snow_in"],
             "days": nws.daily_summary(fc, r["tz"], config.WATCH_DAYS, config.DAYTIME_HOURS),
             "outlook": window,
-            "horizon": nws.snow_horizon(fc),
+            # The horizon check looks for NWS filler zeros; a model has none.
+            "horizon": nws.snow_horizon(fc) if not r.get("model") else {"suspect_hours": 0},
         }
         entry["long_range"] = long_range(r, fc["grid_elev_ft"])
         # No station here, so models are adjusted to the NWS grid cell's height.
         entry["future"] = future_snow.build(fc, r["lat"], r["lon"], r["tz"], fc["grid_elev_ft"],
-                                            "NWS grid height", r.get("snow_ratio"))
+                                            "NWS grid height" if not r.get("model") else "mid-mountain",
+                                            r.get("snow_ratio"), source=entry["source"])
         resorts.append(entry)
 
     # Sort: most forecast snow on top. Resorts with no forecast go last (-1).
@@ -568,6 +587,9 @@ def build_zone(zone, stations, now):
     return {
         "id": zone["id"],
         "name": zone["name"],
+        "short": zone.get("short", zone["name"]),
+        "note": zone.get("note"),
+        "stations_away": zone.get("stations_away"),
         "new_24h": zone_24h,
         "new_48h": average(stations, "new_48h"),
         "new_7d": average(stations, "new_7d"),
