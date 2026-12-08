@@ -697,7 +697,10 @@ def add_synoptic(zones, now):
         if stid and stid in wind:
             w = synoptic.latest_wind(wind[stid]["series"], now, config.SYNOPTIC_WIND_MAX_AGE_MIN)
             if w:
-                z["wind"] = dict(w, stid=stid, station=wind[stid]["name"], elev_ft=wind[stid]["elev_ft"])
+                z["wind"] = dict(w, stid=stid, station=wind[stid]["name"], elev_ft=wind[stid]["elev_ft"],
+                                 # Lift holds possible: summit gusts at or above the config threshold.
+                                 hold_threshold_mph=config.LIFT_HOLD_GUST_MPH,
+                                 hold_possible=(w["gust_mph"] or 0) >= config.LIFT_HOLD_GUST_MPH)
         print(f'  Synoptic {z["name"]}: wind {z["wind"] and (z["wind"]["speed_mph"], z["wind"]["gust_mph"], z["wind"]["dir"])}'
               + (f', new snow 24h {z["synoptic"]["new_24h"]}" vs SNOTEL {z.get("snotel", z)["new_24h"]}"' if z["synoptic"] else "")
               + (f', boards 24h/7d {z["board"]["new_24h"]}"/{z["board"]["new_7d"]}"' if z["board"] else ""))

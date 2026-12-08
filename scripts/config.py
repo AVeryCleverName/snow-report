@@ -333,6 +333,13 @@ SNOW_LEVEL_MIN_QPF_IN = 0.001  # per hour: any precipitation (NWS spreads light 
 SYNOPTIC_MAIN_ZONES = []
 SYNOPTIC_COMPARE_EVERY_HOURS = 6   # one log row per zone this often (each one is a commit)
 SYNOPTIC_WIND_MAX_AGE_MIN = 90     # an older wind reading isn't shown
+# "Lift holds possible" on a zone when its ridge-top station's highest gust
+# in the last hour reaches this. Resorts slow or stop chairlifts for wind
+# by their own rules (lift type, direction, exposure), commonly somewhere
+# in the 40s-50s mph for gusts; 45 flags the start of that range. The
+# station is at the summit, so lower lifts often keep running: the page
+# says "possible", never "on hold".
+LIFT_HOLD_GUST_MPH = 45
 # Snow boards: a board's reading builds up during snowfall and drops to 0
 # when it's cleared (usually daily). New snow = the sum of rises of at least
 # this much (boards don't settle like a snowpack, so a smaller rise counts

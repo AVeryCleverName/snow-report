@@ -256,6 +256,9 @@
   .snow.small td:not(:first-child) { font-size: 16px; }
   .rng { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
   .wspd { font-size: 17px; font-weight: 600; }
+  .hold { display: inline-block; margin-top: 3px; padding: 1px 5px; border-radius: 6px; font-size: 10.5px;
+          font-weight: 700; line-height: 1.25; color: var(--warn); border: 1px solid var(--warn); }
+  .hold-line .hold { margin: 0 4px 0 0; font-size: 12px; }
   .rainbase { color: var(--warmtxt); font-weight: 600; }
   ul.tr { margin: 4px 0 6px; padding-left: 18px; font-size: 13px; }
   details.trd { background: none; margin: 4px 0; }
@@ -855,6 +858,8 @@ function windSection(z) {
   return `<h3>Ridge wind</h3>
     <p class="para"><b>${w.speed_mph} mph</b>${w.dir ? ` from the ${w.dir}` : ""}${w.gust_mph != null ? `, gusting ${w.gust_mph}` : ""}
       <span class="meta">· peak gust ${w.peak_gust_24h_mph ?? "–"} mph in 24h</span></p>
+    ${w.hold_possible ? `<p class="para hold-line"><span class="hold">Lift holds possible</span>
+      summit gusts ${w.gust_mph} mph (flag at ${w.hold_threshold_mph}+). Lower lifts often keep running; check the resort.</p>` : ""}
     <p class="para meta">${w.station} ${feet(w.elev_ft)} · ${ago(w.time)} · Synoptic (quality-checked)</p>`;
 }
 
@@ -1033,7 +1038,8 @@ function render() {
     html += `<tr><td ${cellAttrs("wind")}>Ridge wind<span class="note">mph · gust</span></td>${zones.map(z => {
       const w = z.wind;
       return `<td ${cellAttrs("wind", z)}>${w ? `<span class="wspd">${w.speed_mph}</span><span class="note">${
-        w.gust_mph != null ? "g" + w.gust_mph + " " : ""}${w.dir || ""}</span>` : "–"}</td>`;
+        w.gust_mph != null ? "g" + w.gust_mph + " " : ""}${w.dir || ""}</span>${w.hold_possible
+        ? `<span class="hold">Lift holds possible</span>` : ""}` : "–"}</td>`;
     }).join("")}</tr>`;
   }
   html += `<tr><td ${cellAttrs("quality")}>Snow quality<span class="note">since last 2"+</span></td>${zones.map(z =>
@@ -1164,6 +1170,9 @@ function cellInfo(k, z, day) {
          <li>Wind: <b>${w.speed_mph} mph</b>${w.dir ? ` from the ${w.dir} (${w.dir_deg}°)` : ""}</li>
          <li>Gust: <b>${w.gust_mph != null ? w.gust_mph + " mph" : "–"}</b><br><span class="meta">highest in the hour
            before the reading</span></li>
+         ${w.hold_possible ? `<li><span class="hold">Lift holds possible</span><br><span class="meta">the gust
+           (${w.gust_mph} mph) is at or above ${w.hold_threshold_mph} mph, where resorts commonly start slowing or
+           stopping exposed lifts. Their rules vary by lift; this is a heads-up, not a report.</span></li>` : ""}
          <li>Peak gust, last 24h: <b>${w.peak_gust_24h_mph != null ? w.peak_gust_24h_mph + " mph" : "–"}</b>${
            w.peak_gust_24h_time ? `<br><span class="meta">${fmtWhen(w.peak_gust_24h_time)}</span>` : ""}</li></ul>
        <p>${w.station} (${w.stid}) ${feet(w.elev_ft)}. Reading: ${fmtWhen(w.time)} (${ago(w.time)}).</p>
