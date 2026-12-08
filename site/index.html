@@ -255,6 +255,8 @@
   .snow td:not(:first-child) { font-size: 18px; font-weight: 600; }
   .snow.small td:not(:first-child) { font-size: 16px; }
   .rng { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
+  .wspd { font-size: 17px; font-weight: 600; }
+  .onmtn { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin: 8px 0 12px; }
   /* Watch-list card whose forecast isn't NWS (Banff): say so plainly. */
   .src { font-size: 12px; color: var(--muted); border-left: 3px solid var(--warn); padding-left: 8px; }
   .src b { color: var(--text); font-weight: 600; }
@@ -801,6 +803,34 @@ const ROAD_NOTES = {
     or <a href="https://cottonwoodcanyons.udot.utah.gov/" target="_blank" rel="noopener">UDOT Cottonwood Canyons</a>.`,
 };
 
+// ---- Synoptic: ridge wind and on-mountain snow (zone details) ----
+function windSection(z) {
+  const w = z.wind;
+  if (!w) return "";
+  return `<h3>Ridge wind</h3>
+    <p class="para"><b>${w.speed_mph} mph</b>${w.dir ? ` from the ${w.dir}` : ""}${w.gust_mph != null ? `, gusting ${w.gust_mph}` : ""}
+      <span class="meta">· peak gust ${w.peak_gust_24h_mph ?? "–"} mph in 24h</span></p>
+    <p class="para meta">${w.station} ${feet(w.elev_ft)} · ${ago(w.time)} · Synoptic (quality-checked)</p>`;
+}
+
+function onMountain(z) {
+  const sy = z.synoptic;
+  if (!sy) return "";
+  const main = z.main_source === "Synoptic";
+  return `<div class="onmtn">
+    <div class="meta"><b>On-mountain stations</b> (Synoptic) · ${main ? "the zone's main numbers" : "comparing with SNOTEL before switching"}</div>
+    ${sy.stations.map(s => `<div class="station">
+      <div>${s.name}<div class="meta">${feet(s.elev_ft)} · ${s.mi} mi from base · ${s.updated ? ago(s.updated) : "no data"}</div></div>
+      <div class="nums">${inches(s.new_24h)} / ${inches(s.new_48h)} / ${inches(s.new_7d)}
+        <div class="meta">depth ${inches(s.depth_in)}</div></div>
+      ${s.flags.map(f => `<div class="flag">⚠ ${f}</div>`).join("")}
+    </div>`).join("")}
+    <div class="meta">Average 24h / 48h / 7d: ${inches(sy.new_24h)} / ${inches(sy.new_48h)} / ${inches(sy.new_7d)}${
+      main ? ` · SNOTEL ${inches(z.snotel.new_24h)} / ${inches(z.snotel.new_48h)} / ${inches(z.snotel.new_7d)}`
+           : ` · SNOTEL ${inches(z.new_24h)} / ${inches(z.new_48h)} / ${inches(z.new_7d)}`}</div>
+  </div>`;
+}
+
 // ---- Watch list tab ----
 function renderWatch() {
   const list = data.watch || [];
@@ -938,6 +968,14 @@ function render() {
         ? `<span class="note">${worst.status === "open" ? "all open" : worst.name.split(" ")[0]}</span>` : ""}</td>`;
     }).join("")}</tr>`;
   }
+  // Ridge-top wind (Synoptic). Speed big; gust and direction underneath.
+  if (zones.some(z => z.wind)) {
+    html += `<tr><td ${cellAttrs("wind")}>Ridge wind<span class="note">mph · gust</span></td>${zones.map(z => {
+      const w = z.wind;
+      return `<td ${cellAttrs("wind", z)}>${w ? `<span class="wspd">${w.speed_mph}</span><span class="note">${
+        w.gust_mph != null ? "g" + w.gust_mph + " " : ""}${w.dir || ""}</span>` : "–"}</td>`;
+    }).join("")}</tr>`;
+  }
   html += `<tr><td ${cellAttrs("quality")}>Snow quality<span class="note">since last 2"+</span></td>${zones.map(z =>
     `<td ${cellAttrs("quality", z)}>${chip(z.quality && z.quality.label)}</td>`).join("")}</tr>`;
   document.getElementById("compare").innerHTML = html;
@@ -959,8 +997,10 @@ function render() {
         ${tempChart(z)}
         ${futureSection(z.future, z.id)}
         ${forecastSection(z)}
+        ${windSection(z)}
         <h3>Snowpack</h3>
         ${z.note ? `<p class="para meta">${z.note}</p>` : ""}
+        ${onMountain(z)}
         ${sparkline(z.spark, z.id, z.stations.map(s => s.name))}
         <dl>
           ${bestRow("Fell 24h", "new_24h")}
@@ -990,7 +1030,7 @@ function render() {
   }).join("");
 
   document.getElementById("updated").textContent =
-    "Updated " + ago(data.generated) + " · SNOTEL";
+    "Updated " + ago(data.generated) + " · SNOTEL" + (zones.some(z => z.wind || z.synoptic) ? " + Synoptic" : "");
 }
 
 
@@ -1018,6 +1058,9 @@ const ROW_ABOUT = {
   pct: ["% of normal", `${KIND.obs}<p>Water held in the snowpack (SWE) now, as a percentage of the 1991–2020
     median for today's date.</p>`],
   roads: ["Roads", `<p>UDOT road status. Each cell shows the worst road in that zone.</p>`],
+  wind: ["Ridge wind", `${KIND.obs}<p>Latest wind at a ridge-top station in each zone (Synoptic Data), in mph:
+    average speed, the highest gust in the last hour, and the direction it blows from. Readings that fail
+    Synoptic's quality checks are dropped. Tap a number for the station.</p>`],
   quality: ["Snow quality", `${KIND.obs}<p>How warm it has been since the last 2"+ snowfall, from hourly SNOTEL
     temperatures at the zone's base station.</p><p class="meta">${QUALITY_RULE}</p>`],
 };
@@ -1033,12 +1076,34 @@ function cellInfo(k, z, day) {
       const skip = s[key] != null && !used.includes(s) ? ` · <span class="warn">not used: ${s.flags.join("; ")}</span>` : "";
       return `<li>${s.name} ${feet(s.elev_ft)}: <b>${inches(s[key])}</b><br><span class="meta">${win}</span>${skip}</li>`;
     }).join("");
+    // On-mountain Synoptic stations: compared with SNOTEL, or the main number once switched.
+    const sy = z.synoptic, onMain = z.main_source === "Synoptic";
+    const syList = sy ? sy.stations.map(s => `<li>${s.name} ${feet(s.elev_ft)}, ${s.mi} mi: <b>${inches(s[key])}</b>${
+      s.flags.length ? ` · <span class="warn">${s.flags.join("; ")}</span>` : ""}</li>`).join("") : "";
+    const snotelTotal = onMain ? z.snotel[key] : z[key];
+    const sySection = sy ? `<p><b>On-mountain stations (Synoptic)</b>: ${inches(sy[key])} average${
+      onMain ? ", shown in the table" : ", for comparison; the table uses SNOTEL for now"}.</p><ul>${syList}</ul>` : "";
     return [`${z.name} · new snow, last ${hours === 24 ? "24h" : "7 days"}`,
-      `${KIND.obs}<ul>${list}</ul>
-       <p>Shown: <b>${inches(z[key])}</b>, ${used.length > 1 ? `the average of ${used.length} stations` : "from 1 station"}.
+      `${KIND.obs}${sy ? `<p><b>SNOTEL</b>: ${inches(snotelTotal)} average${onMain ? ", for comparison" : ", shown in the table"}.</p>` : ""}
+       <ul>${list}</ul>${sySection}
+       <p>Shown: <b>${inches(z[key])}</b>, ${onMain ? `the average of the on-mountain stations` : used.length > 1 ? `the average of ${used.length} stations` : "from 1 station"}.
        Each window ends at that station's latest hourly reading.</p>
        <p class="meta">Adds up every rise in snow depth of 2" or more (readings smoothed over 3 hours),
        so settling doesn't cancel new snow.</p>`];
+  }
+  if (k === "wind") {
+    const w = z.wind;
+    if (!w) return [`${z.name} · ridge wind`, `<p>No recent wind reading (Synoptic unavailable, or the station
+      hasn't reported in the last 90 minutes).</p>`];
+    return [`${z.name} · ridge wind`,
+      `${KIND.obs}<ul>
+         <li>Wind: <b>${w.speed_mph} mph</b>${w.dir ? ` from the ${w.dir} (${w.dir_deg}°)` : ""}</li>
+         <li>Gust: <b>${w.gust_mph != null ? w.gust_mph + " mph" : "–"}</b><br><span class="meta">highest in the hour
+           before the reading</span></li>
+         <li>Peak gust, last 24h: <b>${w.peak_gust_24h_mph != null ? w.peak_gust_24h_mph + " mph" : "–"}</b>${
+           w.peak_gust_24h_time ? `<br><span class="meta">${fmtWhen(w.peak_gust_24h_time)}</span>` : ""}</li></ul>
+       <p>${w.station} (${w.stid}) ${feet(w.elev_ft)}. Reading: ${fmtWhen(w.time)} (${ago(w.time)}).</p>
+       <p class="meta">Synoptic Data, with readings flagged by its quality checks removed.</p>`];
   }
   if (k === "next24" || k === "next72") {
     const h = k === "next24" ? 24 : 72, f = z.future, n = f && f.next && f.next[h];

@@ -68,6 +68,7 @@ jobs:
         id: fetch                   # so the freshness check can see if this step failed
         env:
           UDOT_API_KEY: ${{ secrets.UDOT_API_KEY }}
+          SYNOPTIC_TOKEN: ${{ secrets.SYNOPTIC_TOKEN }}   # on-mountain snow + ridge wind
           # Pushes always fetch fresh weather, so new code never reuses data
           # in an old format; so do manual runs unless refresh_weather is off.
           # Scheduled and cron-job.org runs reuse the live site's weather

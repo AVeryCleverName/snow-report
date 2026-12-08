@@ -25,6 +25,7 @@ import future_snow               # our own future_snow.py: the future-snow chart
 import nws                       # our own nws.py: National Weather Service forecasts
 import openmeteo                 # our own openmeteo.py: long-range model snowfall
 import roads                     # our own roads.py: UDOT road status
+import synoptic                  # our own synoptic.py: on-mountain snow and ridge wind
 
 AWDB_URL = "https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/data"
 
@@ -36,10 +37,11 @@ MST = timezone(timedelta(hours=-7))
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / "site" / "data.json"
 SNAPSHOTS = ROOT / "state" / "forecasts"   # one saved forecast per day
+COMPARE_LOG = ROOT / "state" / "synoptic_compare.csv"   # Synoptic vs SNOTEL new snow
 
 # Bump this whenever the weather part of data.json changes shape, so a run
 # never reuses an old-format copy from the live site.
-DATA_VERSION = 5
+DATA_VERSION = 6
 
 
 # --- Step 1: download ----------------------------------------------------------
@@ -612,6 +614,91 @@ def build_zone(zone, stations, now):
     }
 
 
+def synoptic_station(stid, info, mi):
+    """New snow at one Synoptic station, with the same counting rules as SNOTEL."""
+    depth = synoptic.despike(synoptic.hourly(info["series"].get("snow_depth", [])) if info else [],
+                             config.MAX_HOURLY_JUMP_IN)
+    last = depth[-1] if depth else None
+    return {"stid": stid, "name": info["name"] if info else stid,
+            "elev_ft": info["elev_ft"] if info else None, "mi": mi,
+            "updated": last[0].isoformat() if last else None,
+            "depth_in": round(last[1], 1) if last else None,
+            "new_24h": new_snow(depth, 24), "new_48h": new_snow(depth, 48),
+            "new_7d": new_snow(depth, 24 * 7),
+            "flags": find_glitches(depth, [])}
+
+
+def add_synoptic(zones, now):
+    """Add on-mountain snow ("synoptic") and ridge wind ("wind") to each zone.
+
+    Two requests in all, one after the other (the plan allows one at a
+    time): a week of snow depth for every snow station, then a day of wind.
+    If Synoptic fails, zones keep SNOTEL only and wind is left out.
+    For zones in SYNOPTIC_MAIN_ZONES, the main new-snow numbers switch to
+    Synoptic (SNOTEL's are kept under "snotel" for the page).
+    """
+    by_id = {z["id"]: z for z in zones}
+    snow_ids = [st["stid"] for zc in config.ZONES for st in zc.get("synoptic_snow", [])]
+    wind_ids = [zc["synoptic_wind"] for zc in config.ZONES if zc.get("synoptic_wind")]
+    for z in zones:
+        z["synoptic"], z["wind"], z["main_source"] = None, None, "SNOTEL"
+    if not synoptic.token():
+        print("Synoptic: SYNOPTIC_TOKEN not set, SNOTEL only")
+        return
+    try:
+        snow = synoptic.timeseries(snow_ids, ["snow_depth"], 7 * 24 * 60) if snow_ids else {}
+        wind = synoptic.timeseries(wind_ids, ["wind_speed", "wind_gust", "wind_direction"], 24 * 60)
+    except Exception as err:
+        print(f"::warning::Synoptic failed ({err}); SNOTEL only, no wind")
+        return
+    for zc in config.ZONES:
+        z = by_id[zc["id"]]
+        if zc.get("synoptic_snow"):
+            stations = [synoptic_station(st["stid"], snow.get(st["stid"]), st["mi"])
+                        for st in zc["synoptic_snow"]]
+            z["synoptic"] = {"stations": stations,
+                             **{k: average(stations, k) for k in ("new_24h", "new_48h", "new_7d")}}
+            if zc["id"] in config.SYNOPTIC_MAIN_ZONES and z["synoptic"]["new_24h"] is not None:
+                z["snotel"] = {k: z[k] for k in ("new_24h", "new_48h", "new_7d")}
+                z.update({k: z["synoptic"][k] for k in ("new_24h", "new_48h", "new_7d")})
+                z["main_source"] = "Synoptic"
+                z["stations_away"] = None     # on-mountain now: no "nearby stations" marker
+        stid = zc.get("synoptic_wind")
+        if stid and stid in wind:
+            w = synoptic.latest_wind(wind[stid]["series"], now, config.SYNOPTIC_WIND_MAX_AGE_MIN)
+            if w:
+                z["wind"] = dict(w, stid=stid, station=wind[stid]["name"], elev_ft=wind[stid]["elev_ft"])
+        print(f'  Synoptic {z["name"]}: wind {z["wind"] and (z["wind"]["speed_mph"], z["wind"]["gust_mph"], z["wind"]["dir"])}'
+              + (f', new snow 24h {z["synoptic"]["new_24h"]}" vs SNOTEL {z.get("snotel", z)["new_24h"]}"' if z["synoptic"] else ""))
+
+
+def log_comparison(zones, path, now):
+    """Append Synoptic vs SNOTEL new snow to a CSV, at most every
+    SYNOPTIC_COMPARE_EVERY_HOURS, for deciding whether to switch a zone.
+    Returns True if rows were added."""
+    rows = [z for z in zones if z.get("synoptic")]
+    if not rows:
+        return False
+    if path.exists():
+        last = path.read_text().strip().splitlines()[-1].split(",")[0]
+        if last != "time_utc" and (now - datetime.fromisoformat(last)).total_seconds() < \
+                config.SYNOPTIC_COMPARE_EVERY_HOURS * 3600 - 600:   # 10 min slack for run timing
+            return False
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("time_utc,zone,snotel_24h,synoptic_24h,snotel_48h,synoptic_48h,"
+                        "snotel_7d,synoptic_7d,synoptic_stations_reporting\n")
+    show = lambda v: "" if v is None else v
+    with path.open("a") as f:
+        for z in rows:
+            sn, sy = z.get("snotel", z), z["synoptic"]
+            reporting = sum(1 for st in sy["stations"] if st["new_24h"] is not None)
+            f.write(f'{now.isoformat(timespec="minutes")},{z["id"]},'
+                    + ",".join(f'{show(sn[k])},{show(sy[k])}' for k in ("new_24h", "new_48h", "new_7d"))
+                    + f',{reporting}/{len(sy["stations"])}\n')
+    return True
+
+
 def build_report():
     now = datetime.now(MST)
     start = season_start(now)
@@ -631,6 +718,8 @@ def build_report():
         for s in stations:
             for key in ("_week", "_depth", "_temp"):
                 del s[key]      # internal only; don't put it in data.json
+
+    add_synoptic(zones, datetime.now(timezone.utc))
 
     return {
         "generated": datetime.now(timezone.utc).isoformat(),
@@ -703,6 +792,8 @@ if __name__ == "__main__":
             report = live
         else:
             report["version"] = DATA_VERSION
+            if log_comparison(report["zones"], COMPARE_LOG, datetime.now(timezone.utc)):
+                print(f"Logged Synoptic vs SNOTEL to {COMPARE_LOG.relative_to(ROOT)}")
             saved = future_snow.save_snapshot(report["zones"], SNAPSHOTS)
             print(f"Saved today's forecast to {saved.relative_to(ROOT)}" if saved
                   else "Today's forecast snapshot already saved")

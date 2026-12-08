@@ -22,6 +22,8 @@ ZONES = [
             {"triplet": "766:UT:SNTL", "name": "Snowbird", "elev_ft": 9170, "base": True},
             {"triplet": "1308:UT:SNTL", "name": "Atwater (Alta)", "elev_ft": 8750},
         ],
+        # Ridge-top wind from Synoptic (synoptic.py): Snowbird's Hidden Peak, 11,000 ft.
+        "synoptic_wind": "HDP",
     },
     {
         "id": "bcc",
@@ -33,6 +35,7 @@ ZONES = [
             {"triplet": "366:UT:SNTL", "name": "Brighton", "elev_ft": 8790, "base": True},
             {"triplet": "628:UT:SNTL", "name": "Mill-D North", "elev_ft": 8940},
         ],
+        "synoptic_wind": "BRW",       # Brighton Great Western, 10,565 ft
     },
     {
         "id": "pc",
@@ -44,6 +47,14 @@ ZONES = [
             {"triplet": "814:UT:SNTL", "name": "Thaynes Canyon", "elev_ft": 9260, "base": True},
             {"triplet": "856:UT:SNTL", "name": "Parleys Upper", "elev_ft": 8330},
         ],
+        # On-mountain snow stations (Synoptic), compared with SNOTEL first;
+        # see SYNOPTIC_MAIN_ZONES. "mi" = distance from the Park City
+        # Mountain base area, for the page.
+        "synoptic_snow": [
+            {"stid": "PCT", "mi": 2.2},      # PC - Summit, 9,300 ft
+            {"stid": "PCM06", "mi": 3.6},    # PC - Daybreak, 9,240 ft (Canyons side)
+        ],
+        "synoptic_wind": "PKC",       # PC - Jupiter, 10,015 ft
     },
     {
         "id": "snowbasin",
@@ -60,6 +71,8 @@ ZONES = [
         # Shown under the zone's Snowpack heading.
         # Marked under the zone's name in the table header, so it's clear at a
         # glance that its snow numbers come from stations 12-17 miles away.
+        # Hidden automatically once the zone's main number comes from its
+        # on-mountain Synoptic stations (SYNOPTIC_MAIN_ZONES).
         "stations_away": "nearby stations",
         "note": "No SNOTEL station at Snowbasin: snow is from the nearest two, "
                 "Ben Lomond Peak (11.9 mi north) and Farmington (16.9 mi south).",
@@ -73,6 +86,13 @@ ZONES = [
             # Not used: Powder Mountain (8,490 ft, 11.9 mi) sits east of the
             # crest and only started in 2021, so it has no 30-year median.
         ],
+        # On-mountain snow stations (Synoptic). "mi" = from the base lodge.
+        "synoptic_snow": [
+            {"stid": "SNI", "mi": 1.1},      # Snowbasin - Mid Bowl, 7,402 ft
+            {"stid": "SBBWK", "mi": 1.3},    # Snowbasin - Boardwalk, 7,993 ft
+            {"stid": "UUSBP", "mi": 1.6},    # Snowbasin Study Plot (Univ. of Utah), 8,297 ft
+        ],
+        "synoptic_wind": "OGP",       # Mount Ogden, 9,570 ft (top of the resort)
     },
 ]
 
@@ -286,6 +306,15 @@ ROAD_CLOSURE_ROADS = ["sr210", "sr190", "sr226"]
 # STALE_HOURS in site/index.html, which shows the page's stale banner.
 SNOW_STALE_HOURS = 3
 ROAD_STALE_MINUTES = 30
+
+# --- Synoptic (synoptic.py): on-mountain snow and ridge-top wind -------------
+# New snow from on-mountain stations (each zone's "synoptic_snow") is shown
+# next to SNOTEL's and logged side by side in state/synoptic_compare.csv,
+# but SNOTEL stays the main number until a zone is listed here, e.g.
+# ["snowbasin"]. If Synoptic fails, those zones fall back to SNOTEL.
+SYNOPTIC_MAIN_ZONES = []
+SYNOPTIC_COMPARE_EVERY_HOURS = 6   # one log row per zone this often (each one is a commit)
+SYNOPTIC_WIND_MAX_AGE_MIN = 90     # an older wind reading isn't shown
 
 # --- Update schedule --------------------------------------------------------
 # The workflow runs every 10 minutes in winter, but SNOTEL is hourly and the
