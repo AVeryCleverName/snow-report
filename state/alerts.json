@@ -1,1 +1,10 @@
-{}
+{
+  "palisades": {
+    "alerted_at": "2026-12-22T18:31:49.097695+00:00",
+    "snow_in": 14.3,
+    "channels": [
+      "email",
+      "ntfy"
+    ]
+  }
+}
